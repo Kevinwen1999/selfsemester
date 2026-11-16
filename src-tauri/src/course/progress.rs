@@ -11,6 +11,7 @@ fn default_secs(kind: &str) -> f64 {
         "intake" => 10.0,
         "plan" => 45.0,
         "sources" => 30.0,
+        "lesson" => 120.0,
         "unit" => 190.0,
         "validate" => 60.0,
         "mark" => 60.0,
@@ -94,9 +95,11 @@ pub fn course(conn: &Connection, course_id: &str, now: DateTime<Utc>) -> rusqlit
             });
             let unit_scale = super::build::unit_scale(&build.content, lessons_only);
             let f = |k: &str| super::build::time_factor(&build, k, exam_share);
+            // A unit is its lesson, then its graded work (none in a lessons-only course), then a check.
+            let work = if lessons_only { 0.0 } else { typical_secs(conn, "unit")? * f("unit") };
             let (src, unit, val) = (
                 typical_secs(conn, "sources")? * f("sources"),
-                typical_secs(conn, "unit")? * f("unit") * unit_scale,
+                (typical_secs(conn, "lesson")? * f("lesson") + work) * unit_scale,
                 typical_secs(conn, "validate")? * f("validate"),
             );
             let mut st = conn.prepare("SELECT state FROM units WHERE course_id=?1")?;

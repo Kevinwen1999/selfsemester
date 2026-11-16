@@ -3,6 +3,7 @@
 //! Prompts put the stable course context first (subject, plan) and the stage-specific part last, so repeated
 //! calls for one course share as much leading text as possible.
 
+use super::build::{Content, Detail};
 use super::types::*;
 use crate::claude::{StageRequest, Tier};
 use serde_json::{Value, json};
@@ -271,36 +272,43 @@ pub fn sources_up_to(plan: &Plan, max: u8) -> StageRequest {
 }
 
 // ---------- 4. Unit content ----------
+//
+// A unit is written in two calls: the lesson, then the graded work built on that lesson. One call for both made
+// responses too long to finish (a long lesson plus a final exam with full answer keys), so they timed out or were
+// cut off. A lessons-only course skips the second call.
 
-pub fn unit_schema() -> Value {
+fn lesson_obj() -> Value {
+    obj(&[("title", s()), ("markdown", s()), ("est_minutes", int()), ("sources_used", arr(s()))])
+}
+
+pub fn lesson_schema() -> Value {
+    obj(&[("lesson", lesson_obj())])
+}
+
+pub fn items_schema() -> Value {
+    obj(&[("items", arr(item_obj()))])
+}
+
+fn item_obj() -> Value {
     obj(&[
-        ("lesson", obj(&[("title", s()), ("markdown", s()), ("est_minutes", int()), ("sources_used", arr(s()))])),
+        ("key", s()),
+        ("kind", one_of(&["homework", "assignment", "quiz", "test", "exam", "project"])),
+        ("title", s()),
+        ("module", one_of(&["written", "upload", "quiz"])),
+        ("instructions", s()),
         (
-            "items",
+            "questions",
             arr(obj(&[
-                ("key", s()),
-                ("kind", one_of(&["homework", "assignment", "quiz", "test", "exam", "project"])),
-                ("title", s()),
-                ("module", one_of(&["written", "upload", "quiz"])),
-                ("instructions", s()),
-                (
-                    "questions",
-                    arr(obj(&[
-                        ("id", s()),
-                        ("prompt", s()),
-                        ("type", one_of(&["mcq", "numeric", "short", "long"])),
-                        ("options", arr(s())),
-                        ("points", n()),
-                    ])),
-                ),
-                ("rubric", arr(obj(&[("criterion", s()), ("points", n()), ("description", s())]))),
-                (
-                    "answer_key",
-                    arr(obj(&[("question_id", s()), ("answer", s()), ("explanation", s()), ("tolerance", n())])),
-                ),
-                ("due_days", int()),
+                ("id", s()),
+                ("prompt", s()),
+                ("type", one_of(&["mcq", "numeric", "short", "long"])),
+                ("options", arr(s())),
+                ("points", n()),
             ])),
         ),
+        ("rubric", arr(obj(&[("criterion", s()), ("points", n()), ("description", s())]))),
+        ("answer_key", arr(obj(&[("question_id", s()), ("answer", s()), ("explanation", s()), ("tolerance", n())]))),
+        ("due_days", int()),
     ])
 }
 
@@ -325,38 +333,68 @@ fn course_context(plan: &Plan, sources: &[SourceEntry]) -> String {
     )
 }
 
-/// `tools`: how lessons can use the installed tools (tools::lesson_guide).
-pub fn unit(plan: &Plan, sources: &[SourceEntry], unit_key: &str, feedback: Option<&str>, tools: &str) -> StageRequest {
-    unit_styled(plan, sources, unit_key, feedback, tools, &crate::course::build::Content::default())
+/// Minutes of reading to ask for in a Standard lesson, at most. A share of the week's hours, capped: the reading
+/// list covers the rest of the week, and a lesson much longer than this doesn't fit in one response (Claude Code
+/// stops a response at its output-token limit, thinking included, and the answer is lost).
+pub const MAX_LESSON_MINUTES: f64 = 60.0;
+/// The cap for an in-depth lesson.
+pub const MAX_IN_DEPTH_MINUTES: f64 = 90.0;
+
+/// Reading speed used to turn minutes into a word budget (technical text, read carefully).
+const WORDS_PER_MINUTE: f64 = 150.0;
+
+/// How the learner's choice of detail shapes a unit: lesson length, and what to tell the lesson and the graded work.
+fn depth(detail: Detail) -> (f64, &'static str, &'static str) {
+    match detail {
+        Detail::Brief => (
+            0.5,
+            "\nKEEP IT BRIEF: the key ideas, one worked example for each, and a short summary.\n",
+            "\nKEEP IT BRIEF: a few questions per item.\n",
+        ),
+        Detail::Standard => (1.0, "", ""),
+        Detail::InDepth => (
+            1.6,
+            "\nWRITE IN DEPTH, like a demanding university course: full derivations or reasoning, several worked \
+             examples of rising difficulty, edge cases, common mistakes and short extension notes.\n",
+            "\nIN DEPTH, like a demanding university course: more questions, from routine to challenging.\n",
+        ),
+    }
 }
 
-/// The unit stage, shaped by the learner's content choices (detail, media, which work to include).
-pub fn unit_styled(
+fn lesson_minutes(plan: &Plan, scale: f64) -> f64 {
+    let base = (plan.pacing.hours_per_week * 60.0 * 0.4).clamp(20.0, MAX_LESSON_MINUTES);
+    (base * scale).min(MAX_IN_DEPTH_MINUTES).round()
+}
+
+fn unit_of<'a>(plan: &'a Plan, unit_key: &str) -> &'a PlanUnit {
+    plan.units.iter().find(|u| u.key == unit_key).expect("unit in plan")
+}
+
+/// False for a lessons-only course (every kind of graded work left out).
+pub fn has_graded_work(plan: &Plan) -> bool {
+    let w = &plan.weights;
+    w.homework + w.assignment + w.quiz + w.test + w.exam + w.project > 0.0
+}
+
+fn fix_line(feedback: Option<&str>) -> String {
+    feedback
+        .map(|f| format!("\nA reviewer found these problems in the previous draft of this unit; fix any that concern your part:\n{f}\n"))
+        .unwrap_or_default()
+}
+
+/// Step 4a: the unit's lesson, shaped by the learner's content choices (detail, media). Prose, not assessment, so
+/// the build's writer even for exam units. `tools`: how lessons can use the installed tools (tools::lesson_guide).
+pub fn unit_lesson(
     plan: &Plan,
     sources: &[SourceEntry],
     unit_key: &str,
     feedback: Option<&str>,
     tools: &str,
-    content: &crate::course::build::Content,
+    content: &Content,
 ) -> StageRequest {
-    use crate::course::build::Detail;
-    let u = plan.units.iter().find(|u| u.key == unit_key).expect("unit in plan");
-    let w = &plan.weights;
-    let graded = w.homework + w.assignment + w.quiz + w.test + w.exam + w.project > 0.0;
-    let (scale, depth) = match content.detail {
-        Detail::Brief => (
-            0.5,
-            "\nKEEP IT BRIEF: the key ideas, one worked example for each, and a short summary. Graded work is short \
-             (a few questions per item).\n",
-        ),
-        Detail::Standard => (1.0, ""),
-        Detail::InDepth => (
-            1.6,
-            "\nWRITE IN DEPTH, like a demanding university course: full derivations or reasoning, several worked \
-             examples of rising difficulty, edge cases, common mistakes and short extension notes. Graded work has \
-             more questions, from routine to challenging.\n",
-        ),
-    };
+    let u = unit_of(plan, unit_key);
+    let (scale, depth, _) = depth(content.detail);
+    let mins = lesson_minutes(plan, scale);
     let media_line = if content.media {
         "figures where the subject needs them (see FIGURES below), sound clips wherever hearing matters (see AUDIO \
          below), "
@@ -370,46 +408,105 @@ pub fn unit_styled(
          explain in words, tables and LaTeX instead."
             .to_string()
     };
-    let items_rule = if graded {
-        "- items: the graded work released with this unit, using only kinds with a non-zero weight. Usually one \
-         homework or assignment plus a short quiz; add the exam if this unit has one."
+    let graded_line = if has_graded_work(plan) {
+        "The graded work is written separately from this lesson, so cover every topic it may test."
     } else {
-        "- items: an empty list. This course is lessons only, with no graded work. Put practice questions with \
-         worked answers inside the lesson instead."
+        "This course is lessons only, with no graded work: end the lesson with practice questions and worked answers."
     };
-    let exam_tier = if u.exam == "none" { Tier::Sonnet } else { Tier::Opus };
+    let prompt = format!(
+        "{ctx}\nNOW WRITE THE LESSON FOR UNIT {key}: {title} (topics: {topics}).\n{fix}{depth}\n\
+         - lesson.markdown: a complete self-study lesson of roughly {mins} minutes of reading (at most about {words} \
+           words; with many topics, cover each one more briefly rather than going over): explanations, worked \
+           examples with full working, {media_line}common mistakes, a short summary, and which reading-list sources \
+           to read for the rest of the week's study (cite by title). {graded_line} Subject family: {family}.\n\
+         - lesson.est_minutes: your estimate of the reading time. lesson.sources_used: the URLs you relied on.\n\n\
+         {guides}",
+        ctx = course_context(plan, sources),
+        key = u.key,
+        title = u.title,
+        topics = u.topics.join(", "),
+        fix = fix_line(feedback),
+        words = (mins * WORDS_PER_MINUTE).round(),
+        family = if plan.domain_family.is_empty() { "general" } else { plan.domain_family.as_str() },
+    );
+    req(Tier::Sonnet, HOUSE_RULES, prompt, lesson_schema(), &[])
+}
+
+/// Step 4b: the unit's graded work, written against the finished lesson. Opus when the unit has an exam (the build
+/// level can change both). Not used for a lessons-only course.
+pub fn unit_items(
+    plan: &Plan,
+    sources: &[SourceEntry],
+    unit_key: &str,
+    lesson: &Lesson,
+    feedback: Option<&str>,
+    content: &Content,
+) -> StageRequest {
+    let u = unit_of(plan, unit_key);
+    let (_, _, depth) = depth(content.detail);
+    let tier = if u.exam == "none" { Tier::Sonnet } else { Tier::Opus };
     let exam_line = match u.exam.as_str() {
         "midterm" => "This unit also includes the MIDTERM exam (kind 'exam') covering every unit so far.",
         "final" => "This unit also includes the FINAL exam (kind 'exam') covering the whole course.",
         _ => "No exam in this unit.",
     };
-    let fix = feedback.map(|f| format!("\nA reviewer found these problems in your previous draft; fix them all:\n{f}\n")).unwrap_or_default();
+    let figures = if content.media {
+        format!("Questions and answer keys can use figures too, in the format below.\n\n{FIGURES_GUIDE}")
+    } else {
+        "TEXT ONLY: the learner chose plain lessons. Write no ```plot, ```diagram, ```widget or ```audio blocks.".to_string()
+    };
     let prompt = format!(
-        "{ctx}\nNOW WRITE UNIT {key}: {title} (topics: {topics}).\n{exam_line}\n{fix}{depth}\n\
-         - lesson.markdown: a complete self-study lesson (roughly {mins} minutes of reading): explanations, worked \
-           examples with full working, {media_line}common mistakes, \
-           a short summary, and which reading-list sources to read (cite by title). Put lesson.sources_used = the \
-           URLs you relied on. Subject family: {family}.\n\
-         {items_rule} Keys like '{key}-hw', '{key}-quiz', '{key}-exam'.\n\
+        "{ctx}\nTHE LESSON FOR UNIT {key}: {title} (already written; the learner studies this and the readings):\n\
+         <lesson>\n{lesson}\n</lesson>\n\n\
+         NOW WRITE THE GRADED WORK FOR UNIT {key}.\n{exam_line}\n{fix}{depth}\n\
+         - items: the graded work released with this unit, using only kinds with a non-zero weight. Usually one \
+           homework or assignment plus a short quiz; add the exam if this unit has one. Keys like '{key}-hw', \
+           '{key}-quiz', '{key}-exam'.\n\
          - module: 'quiz' for auto-marked items (every question mcq or numeric, with an exact answer_key entry); \
            'written' for typed answers; 'upload' when working is best done by hand and photographed.\n\
          - questions: clear and solvable from the lesson and readings. For mcq give 3-5 options and put the exact \
            correct option text in answer_key.answer. For numeric give the number and a sensible tolerance.\n\
          - rubric: modelled on real university marking schemes (method marks, final answer, communication). Rubric \
            points must sum to the item's total question points.\n\
-         - answer_key: a full worked answer for EVERY question (this stays sealed and is used for marking).\n\
+         - answer_key: a full worked answer for EVERY question (this stays sealed and is used for marking). Keep \
+           each one to the working a marker needs, not a second lesson.\n\
          - due_days: 2-14 days after release, matching the workload; quizzes 2-4, exams 1-3.\n\
-         - The app can capture: {SUPPORTED_MODULES} Don't set work it can't capture. Questions and answer keys can \
-           use figures too, in the same format.\n\n{guides}",
+         - The app can capture: {SUPPORTED_MODULES} Don't set work it can't capture.\n\n{figures}",
         ctx = course_context(plan, sources),
         key = u.key,
         title = u.title,
-        topics = u.topics.join(", "),
-        mins = (plan.pacing.hours_per_week * 60.0 * 0.4 * scale).round().max(20.0 * scale),
-        family = if plan.domain_family.is_empty() { "general" } else { plan.domain_family.as_str() },
+        lesson = lesson.markdown,
+        fix = fix_line(feedback),
     );
-    req(exam_tier, HOUSE_RULES, prompt, unit_schema(), &[])
+    req(tier, HOUSE_RULES, prompt, items_schema(), &[])
 }
+
+/// Why a lesson is unusable (empty or a placeholder), if it is. Claude sometimes fills the schema with a stub
+/// when it can't finish; that must never replace a real draft.
+pub fn lesson_problem(l: &Lesson) -> Option<String> {
+    let text = l.markdown.trim();
+    if text.chars().count() < MIN_LESSON_CHARS {
+        return Some(format!("the lesson is only {} characters long", text.chars().count()));
+    }
+    None
+}
+
+/// Why a unit's graded work is unusable (missing or empty), if it is.
+pub fn items_problem(items: &[GenItem]) -> Option<String> {
+    if items.is_empty() {
+        return Some("it has no graded work".into());
+    }
+    if let Some(i) = items.iter().find(|i| i.questions.is_empty()) {
+        return Some(format!("'{}' has no questions", i.key));
+    }
+    if let Some(i) = items.iter().find(|i| i.answer_key.is_empty()) {
+        return Some(format!("'{}' has no answer key", i.key));
+    }
+    None
+}
+
+/// Shortest lesson accepted. Real lessons run to thousands of characters; stubs are a few words.
+pub const MIN_LESSON_CHARS: usize = 1500;
 
 // ---------- 5. Validation ----------
 
@@ -522,7 +619,8 @@ pub(crate) mod tests {
             ("intake", intake_schema()),
             ("plan", plan_schema()),
             ("sources", sources_schema()),
-            ("unit", unit_schema()),
+            ("lesson", lesson_schema()),
+            ("items", items_schema()),
             ("validation", validation_schema()),
             ("mark", mark_schema()),
         ] {
@@ -532,7 +630,7 @@ pub(crate) mod tests {
 
     #[test]
     fn schemas_fit_command_line() {
-        for s in [plan_schema(), unit_schema(), sources_schema()] {
+        for s in [plan_schema(), lesson_schema(), items_schema(), sources_schema()] {
             assert!(s.to_string().len() + HOUSE_RULES.len() < 24_000);
         }
     }
@@ -552,7 +650,7 @@ pub(crate) mod tests {
     #[test]
     fn lessons_are_asked_for_figures_and_checked_for_them() {
         let plan: Plan = serde_json::from_value(sample_plan()).unwrap();
-        let unit = unit(&plan, &[], "u01", None, &crate::tools::lesson_guide(&crate::tools::catalog().tools.iter().filter(|t| t.id == "maps").collect::<Vec<_>>()));
+        let unit = unit_lesson(&plan, &[], "u01", None, &crate::tools::lesson_guide(&crate::tools::catalog().tools.iter().filter(|t| t.id == "maps").collect::<Vec<_>>()), &Content::default());
         assert!(unit.prompt.contains("```plot") && unit.prompt.contains("```diagram"));
         assert!(unit.prompt.contains("Subject family: theory-maths"));
         assert!(unit.prompt.contains("never reproduce them"));
@@ -577,8 +675,76 @@ pub(crate) mod tests {
         assert!(intake("x", "").tools.is_empty());
         let p: Plan = serde_json::from_value(sample_plan()).unwrap();
         assert_eq!(sources(&p).tools, vec!["WebSearch", "WebFetch"]);
-        assert!(unit(&p, &[], "u01", None, "").tools.is_empty());
-        assert_eq!(unit(&p, &[], "u02", None, "").tier, Tier::Opus); // final exam unit
+        let c = Content::default();
+        assert!(unit_lesson(&p, &[], "u01", None, "", &c).tools.is_empty());
+        assert!(unit_items(&p, &[], "u01", &lesson("t"), None, &c).tools.is_empty());
+        assert_eq!(unit_items(&p, &[], "u02", &lesson("t"), None, &c).tier, Tier::Opus); // final exam unit
+    }
+
+    fn lesson(text: &str) -> Lesson {
+        Lesson { title: "t".into(), markdown: text.into(), est_minutes: 30, sources_used: vec![], files: vec![] }
+    }
+
+    #[test]
+    fn unit_is_written_in_two_calls() {
+        let p: Plan = serde_json::from_value(sample_plan()).unwrap();
+        let c = Content::default();
+        // The lesson is prose: the writer even for the final-exam unit. The exam itself needs Opus.
+        assert_eq!(unit_lesson(&p, &[], "u02", None, "", &c).tier, Tier::Sonnet);
+        assert_eq!(unit_items(&p, &[], "u01", &lesson("t"), None, &c).tier, Tier::Sonnet);
+        // The graded work is written against the finished lesson; reviewer feedback reaches both calls.
+        let items = unit_items(&p, &[], "u01", &lesson("THE-LESSON-TEXT"), Some("FIX-ME"), &c).prompt;
+        assert!(items.contains("THE-LESSON-TEXT") && items.contains("FIX-ME"));
+        assert!(unit_lesson(&p, &[], "u01", Some("FIX-ME"), "", &c).prompt.contains("FIX-ME"));
+        // Figures may appear in questions, unless the learner chose text only.
+        assert!(items.contains("```plot"));
+        let text = Content { media: false, ..Content::default() };
+        let l = unit_lesson(&p, &[], "u01", None, "", &text).prompt;
+        assert!(l.contains("TEXT ONLY") && !l.contains("INTERACTIVE FIGURES"));
+        assert!(unit_items(&p, &[], "u01", &lesson("t"), None, &text).prompt.contains("TEXT ONLY"));
+    }
+
+    #[test]
+    fn lesson_length_is_capped() {
+        let mut p: Plan = serde_json::from_value(sample_plan()).unwrap();
+        let mins = |p: &Plan, detail| unit_lesson(p, &[], "u01", None, "", &Content { detail, ..Content::default() }).prompt;
+        p.pacing.hours_per_week = 20.0; // 40% of 20 h would be an 8-hour lesson
+        let l = mins(&p, Detail::Standard);
+        assert!(l.contains("roughly 60 minutes") && l.contains("about 9000 words"), "{l}");
+        assert!(mins(&p, Detail::InDepth).contains("roughly 90 minutes"));
+        assert!(mins(&p, Detail::Brief).contains("roughly 30 minutes"));
+        p.pacing.hours_per_week = 1.0;
+        assert!(mins(&p, Detail::Standard).contains("roughly 24 minutes"));
+        assert!(mins(&p, Detail::Brief).contains("roughly 12 minutes"));
+    }
+
+    #[test]
+    fn lessons_only_course_puts_practice_in_the_lesson() {
+        let mut p: Plan = serde_json::from_value(sample_plan()).unwrap();
+        assert!(has_graded_work(&p));
+        p.weights = Weights { homework: 0.0, assignment: 0.0, quiz: 0.0, test: 0.0, exam: 0.0, project: 0.0 };
+        assert!(!has_graded_work(&p));
+        assert!(unit_lesson(&p, &[], "u01", None, "", &Content::default()).prompt.contains("practice questions"));
+    }
+
+    #[test]
+    fn placeholder_units_are_rejected() {
+        let mut l = Lesson { title: "test".into(), markdown: "PLACEHOLDER".into(), est_minutes: 480, sources_used: vec![], files: vec![] };
+        assert!(lesson_problem(&l).is_some());
+        l.markdown = "x".repeat(MIN_LESSON_CHARS);
+        assert!(lesson_problem(&l).is_none());
+
+        assert!(items_problem(&[]).is_some());
+        let item: GenItem = serde_json::from_value(json!({"key":"u01-quiz","kind":"quiz","title":"Q","module":"quiz","instructions":"i",
+            "questions":[{"id":"q1","prompt":"2+2?","type":"numeric","options":[],"points":1}],
+            "rubric":[], "answer_key":[{"question_id":"q1","answer":"4","explanation":"","tolerance":0}],"due_days":3})).unwrap();
+        assert!(items_problem(std::slice::from_ref(&item)).is_none());
+        let mut no_key = item.clone();
+        no_key.answer_key.clear();
+        assert!(items_problem(&[no_key]).unwrap().contains("answer key"));
+        let mut no_q = item;
+        no_q.questions.clear();
+        assert!(items_problem(&[no_q]).unwrap().contains("no questions"));
     }
 
     pub fn sample_plan() -> Value {

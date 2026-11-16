@@ -21,26 +21,35 @@ pub fn parse_envelope(stdout: &str, stderr: &str, requested_model: &str) -> Resu
     let api_status = env.get("api_error_status").and_then(Value::as_u64);
 
     if is_error || (subtype != "success" && !subtype.is_empty()) {
+        // Error runs often leave `result` empty and put the reason in `errors`.
+        let errors: Vec<&str> =
+            env.get("errors").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        let detail = if !result_text.is_empty() {
+            result_text.to_string()
+        } else if !errors.is_empty() {
+            errors.join("; ")
+        } else {
+            subtype.to_string()
+        };
         if api_status == Some(429) {
-            return Err(limit_from_text(result_text).unwrap_or(RunError::UsageLimited {
-                retry_at: None,
-                message: snippet(result_text),
-            }));
+            return Err(limit_from_text(&detail).unwrap_or(RunError::UsageLimited { retry_at: None, message: snippet(&detail) }));
         }
-        if let Some(e) = limit_from_text(result_text) {
+        if let Some(e) = limit_from_text(&detail) {
             return Err(e);
         }
-        if api_status == Some(401) || mentions_login(result_text) {
+        if api_status == Some(401) || mentions_login(&detail) {
             return Err(RunError::NotSignedIn);
         }
-        let msg = if result_text.is_empty() { subtype.to_string() } else { snippet(result_text) };
-        return Err(RunError::Claude(msg));
+        if subtype == "error_max_structured_output_retries" {
+            return Err(RunError::NoValidOutput(snippet(&detail)));
+        }
+        return Err(RunError::Claude(snippet(&detail)));
     }
 
     let value = match env.get("structured_output") {
         Some(v) if !v.is_null() => v.clone(),
         _ => serde_json::from_str::<Value>(result_text.trim())
-            .map_err(|_| RunError::BadOutput(format!("no structured output; result was: {}", snippet(result_text))))?,
+            .map_err(|_| no_answer(&env, result_text))?,
     };
 
     let usage = env.get("usage");
@@ -65,6 +74,19 @@ pub fn parse_envelope(stdout: &str, stderr: &str, requested_model: &str) -> Resu
             duration_ms: env.get("duration_ms").and_then(Value::as_u64).unwrap_or(0),
         },
     })
+}
+
+/// A run that ended "successfully" without an answer. When the text is empty or the response hit the output-token
+/// limit, the answer was cut off (usually it was too long), which another try can get past; otherwise it's bad output.
+fn no_answer(env: &Value, result_text: &str) -> RunError {
+    let stop = env.get("stop_reason").and_then(Value::as_str).unwrap_or("");
+    if stop == "max_tokens" || result_text.trim().is_empty() {
+        let why = if stop.is_empty() { String::new() } else { format!(" (stop reason: {stop})") };
+        return RunError::NoValidOutput(format!(
+            "the answer was cut off before it was finished{why}, most likely because it was too long for one response"
+        ));
+    }
+    RunError::BadOutput(format!("no structured output; result was: {}", snippet(result_text)))
 }
 
 /// Recognise a usage-limit message. Handles the `...limit reached|<unix seconds>` form and plain-text forms
@@ -124,7 +146,12 @@ pub fn reset_clock_time(text: &str, now: DateTime<chrono::Local>) -> Option<Date
 
 fn mentions_login(text: &str) -> bool {
     let l = text.to_lowercase();
-    l.contains("/login") || l.contains("not logged in") || l.contains("please log in") || l.contains("invalid api key")
+    l.contains("/login")
+        || l.contains("not logged in")
+        || l.contains("please log in")
+        || l.contains("invalid api key")
+        || l.contains("failed to authenticate")
+        || (l.contains("oauth") && (l.contains("expired") || l.contains("refresh")))
 }
 
 fn last_json_object(s: &str) -> Option<Value> {
@@ -211,9 +238,39 @@ mod tests {
     fn detects_signed_out_and_other_errors() {
         let s = r#"{"type":"result","is_error":true,"api_error_status":401,"result":"Invalid API key · Please run /login"}"#;
         assert!(matches!(parse_envelope(s, "", "opus"), Err(RunError::NotSignedIn)));
+        // An expired sign-in (Claude Code 2.1.263).
+        let s = r#"{"type":"result","is_error":true,"result":"Failed to authenticate: OAuth session expired and could not be refreshed"}"#;
+        assert!(matches!(parse_envelope(s, "", "sonnet"), Err(RunError::NotSignedIn)));
         let s = r#"{"type":"result","subtype":"error_max_turns","is_error":true,"result":""}"#;
         assert!(matches!(parse_envelope(s, "", "opus"), Err(RunError::Claude(m)) if m == "error_max_turns"));
         assert!(matches!(parse_envelope("garbage", "", "opus"), Err(RunError::BadOutput(_))));
+    }
+
+    #[test]
+    fn structured_output_give_up_keeps_the_reason_and_is_retried() {
+        // Shape of Claude Code's result when every StructuredOutput attempt failed the schema.
+        let s = r#"{"type":"result","subtype":"error_max_structured_output_retries","is_error":true,"num_turns":6,
+          "errors":["Failed to provide valid structured output after 5 attempts — last StructuredOutput error: lesson.est_minutes must be integer"]}"#;
+        let e = parse_envelope(s, "", "sonnet").unwrap_err();
+        assert!(matches!(&e, RunError::NoValidOutput(m) if m.contains("est_minutes must be integer")), "{e:?}");
+        assert!(e.is_transient());
+        // Other error runs report their `errors` too.
+        let s = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["stream closed"]}"#;
+        assert!(matches!(parse_envelope(s, "", "opus"), Err(RunError::Claude(m)) if m == "stream closed"));
+    }
+
+    #[test]
+    fn cut_off_answer_is_retried_but_prose_is_bad_output() {
+        // "success" with no answer at all: the response ran out of output tokens.
+        let s = r#"{"type":"result","subtype":"success","is_error":false,"result":"","stop_reason":"max_tokens"}"#;
+        let e = parse_envelope(s, "", "sonnet").unwrap_err();
+        assert!(matches!(&e, RunError::NoValidOutput(m) if m.contains("cut off")), "{e:?}");
+        assert!(e.is_transient());
+        let s = r#"{"type":"result","subtype":"success","is_error":false,"result":""}"#;
+        assert!(matches!(parse_envelope(s, "", "sonnet"), Err(RunError::NoValidOutput(_))));
+        // Prose instead of JSON is a real problem with the answer.
+        let s = r#"{"type":"result","subtype":"success","is_error":false,"result":"Sorry, I can't."}"#;
+        assert!(matches!(parse_envelope(s, "", "sonnet"), Err(RunError::BadOutput(_))));
     }
 
     #[test]

@@ -153,6 +153,12 @@ impl BuildSettings {
         self.set(req, self.writer);
     }
 
+    /// A unit's lesson: prose, so the writer even when the unit holds an exam.
+    pub fn for_lesson(&self, req: &mut StageRequest) {
+        self.set(req, self.writer);
+    }
+
+    /// A unit's graded work.
     pub fn for_unit(&self, req: &mut StageRequest, has_exam: bool) {
         self.set(req, if has_exam { self.exam_writer } else { self.writer });
     }
@@ -240,7 +246,7 @@ pub fn time_factor(b: &BuildSettings, kind: &str, exam_share: f64) -> f64 {
     let s = preset(Level::Standard);
     let rel = |t: Tier, base: Tier| model_time(t) / model_time(base);
     match kind {
-        "sources" => e * rel(b.writer, s.writer),
+        "sources" | "lesson" => e * rel(b.writer, s.writer),
         "unit" => {
             let now = (1.0 - exam_share) * model_time(b.writer) + exam_share * model_time(b.exam_writer);
             let base = (1.0 - exam_share) * model_time(s.writer) + exam_share * model_time(s.exam_writer);
@@ -271,6 +277,8 @@ struct Shape {
     exam_units: u32,
     /// Size of a unit compared with a Standard one (lesson detail, media, whether there's graded work).
     unit_scale: f64,
+    /// False for a lessons-only course, whose units have no graded-work step.
+    graded: bool,
 }
 
 /// Rough size of a unit for these content choices, compared with the default.
@@ -296,8 +304,10 @@ fn cost(b: &BuildSettings, s: &Shape, secs: &dyn Fn(&str) -> f64) -> (f64, f64) 
             + drafts * (s.units as f64) * model_weight(b.checker));
     let exam_share = if s.units > 0 { exams / s.units as f64 } else { 0.0 };
     let f = |k: &str| time_factor(b, k, exam_share);
+    // A unit draft is its lesson, then its graded work, then a check.
+    let work = if s.graded { secs("unit") * f("unit") } else { 0.0 };
     let time = secs("sources") * f("sources")
-        + drafts * (s.units as f64) * (secs("unit") * f("unit") * s.unit_scale + secs("validate") * f("validate"));
+        + drafts * (s.units as f64) * ((secs("lesson") * f("lesson") + work) * s.unit_scale + secs("validate") * f("validate"));
     (usage, time)
 }
 
@@ -305,9 +315,10 @@ fn cost(b: &BuildSettings, s: &Shape, secs: &dyn Fn(&str) -> f64) -> (f64, f64) 
 fn estimate_shape(b: &BuildSettings, s: &Shape, planned: &Shape, secs: &dyn Fn(&str) -> f64) -> Estimate {
     let (usage, time) = cost(b, s, secs);
     let (base, _) = cost(&preset(Level::Standard), planned, secs);
+    let per_unit = if s.graded { 3 } else { 2 };
     Estimate {
-        calls_min: 1 + 2 * s.units,
-        calls_max: 1 + 2 * s.units * (1 + b.rewrites as u32),
+        calls_min: 1 + per_unit * s.units,
+        calls_max: 1 + per_unit * s.units * (1 + b.rewrites as u32),
         usage_vs_standard: if base > 0.0 { usage / base } else { 1.0 },
         minutes: time / 60.0,
     }
@@ -318,14 +329,15 @@ fn estimate_shape(b: &BuildSettings, s: &Shape, planned: &Shape, secs: &dyn Fn(&
 pub fn estimate(conn: &Connection, id: &str, b: &BuildSettings) -> Result<Estimate, String> {
     let b = b.clone().clean();
     let mut plan = super::pipeline::plan_of(conn, id)?;
-    let shape_of = |p: &super::types::Plan, scale: f64| Shape {
+    let shape_of = |p: &super::types::Plan, scale: f64, graded: bool| Shape {
         units: p.units.len() as u32,
         exam_units: p.units.iter().filter(|u| u.exam != "none").count() as u32,
         unit_scale: scale,
+        graded,
     };
-    let planned = shape_of(&plan, 1.0);
+    let planned = shape_of(&plan, 1.0, true);
     let lessons_only = apply_content(&mut plan, &b.content);
-    let shape = shape_of(&plan, unit_scale(&b.content, lessons_only));
+    let shape = shape_of(&plan, unit_scale(&b.content, lessons_only), !lessons_only);
     let secs = |k: &str| super::progress::typical_secs(conn, k).unwrap_or(60.0);
     Ok(estimate_shape(&b, &shape, &planned, &secs))
 }
@@ -346,7 +358,7 @@ mod tests {
 
     #[test]
     fn levels_climb_in_usage() {
-        let s = Shape { units: 6, exam_units: 2, unit_scale: 1.0 };
+        let s = Shape { units: 6, exam_units: 2, unit_scale: 1.0, graded: true };
         let u: Vec<f64> = [Level::Quick, Level::Standard, Level::Thorough, Level::Max]
             .iter()
             .map(|l| estimate_shape(&preset(*l), &s, &s, &secs).usage_vs_standard)
@@ -354,15 +366,20 @@ mod tests {
         assert!(u.windows(2).all(|w| w[0] < w[1]), "{u:?}");
         assert!((u[1] - 1.0).abs() < 1e-9);
         let e = estimate_shape(&preset(Level::Quick), &s, &s, &secs);
-        assert_eq!((e.calls_min, e.calls_max), (13, 13));
+        // Sources, then a lesson, graded work and a check per unit.
+        assert_eq!((e.calls_min, e.calls_max), (19, 19));
         let e = estimate_shape(&preset(Level::Max), &s, &s, &secs);
-        assert_eq!((e.calls_min, e.calls_max), (13, 49));
+        assert_eq!((e.calls_min, e.calls_max), (19, 73));
+        // A lessons-only unit has no graded-work step.
+        let lessons = Shape { graded: false, ..s };
+        let e = estimate_shape(&preset(Level::Quick), &lessons, &s, &secs);
+        assert_eq!((e.calls_min, e.calls_max), (13, 13));
     }
 
     #[test]
     fn time_factor_is_one_on_standard() {
         let s = preset(Level::Standard);
-        for k in ["sources", "unit", "validate"] {
+        for k in ["sources", "lesson", "unit", "validate"] {
             assert!((time_factor(&s, k, 0.5) - 1.0).abs() < 1e-9, "{k}");
         }
         assert!(time_factor(&preset(Level::Max), "unit", 0.5) > 1.0);
@@ -431,5 +448,10 @@ mod tests {
         preset(Level::Standard).for_sources(&mut r);
         let args = crate::claude::cli::CliRunner::stage_args(&r).unwrap();
         assert!(!args.iter().any(|a| a == "--effort" || a == "--fallback-model"));
+        // An exam unit's lesson is still written by the writer, not the exam writer.
+        b.for_lesson(&mut r);
+        assert_eq!(r.tier, Tier::Fable);
+        preset(Level::Standard).for_lesson(&mut r);
+        assert_eq!(r.tier, Tier::Sonnet);
     }
 }

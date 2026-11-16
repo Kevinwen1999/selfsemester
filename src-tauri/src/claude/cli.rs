@@ -11,6 +11,10 @@ use std::time::{Duration, Instant};
 /// Windows' command line tops out near 32,767 characters; keep a margin for the other arguments.
 const MAX_ARG_CHARS: usize = 24_000;
 
+/// Longest one call may run. Long enough for the biggest step (an exam with full answer keys) with room to spare;
+/// a call that runs this long is stuck, and its usage is spent either way.
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(40 * 60);
+
 pub struct CliRunner {
     exe: Option<PathBuf>,
     /// Empty folder the CLI runs in, so no project CLAUDE.md or files are picked up.
@@ -22,7 +26,7 @@ pub struct CliRunner {
 
 impl CliRunner {
     pub fn new(workdir: PathBuf) -> Self {
-        Self { exe: find_claude(), workdir, timeout: Duration::from_secs(20 * 60), stop: AtomicBool::new(false) }
+        Self { exe: find_claude(), workdir, timeout: DEFAULT_TIMEOUT, stop: AtomicBool::new(false) }
     }
 
     pub fn with_exe(exe: PathBuf, workdir: PathBuf, timeout: Duration) -> Self {

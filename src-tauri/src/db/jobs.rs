@@ -31,7 +31,7 @@ pub const PRIORITY_MARKING: i64 = 10;
 pub const PRIORITY_COMPILE: i64 = 0;
 
 /// Jobs that build a course. Pausing a course holds these; marking and replies carry on.
-pub const BUILD_KINDS: &str = "('intake','plan','sources','unit','validate')";
+pub const BUILD_KINDS: &str = "('intake','plan','sources','lesson','unit','validate')";
 
 /// SQL condition (on a `jobs` row) that is true when the job is held because its course's building is paused.
 pub fn held_sql() -> String {
@@ -311,6 +311,8 @@ mod tests {
         assert!(claim_next(&conn, t0).unwrap().is_none());
         assert_eq!(resume_waiting(&conn, Some("other"), t0).unwrap(), 0);
         assert_eq!(resume_waiting(&conn, Some(&course), t0).unwrap(), 1);
+        // No longer counted as paused while it waits its turn.
+        assert_eq!(get(&conn, id).unwrap().unwrap().status, "queued");
         assert_eq!(claim_next(&conn, t0).unwrap().unwrap().0, id);
     }
 

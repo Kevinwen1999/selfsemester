@@ -268,7 +268,7 @@ fn continue_course(app: AppHandle, state: tauri::State<'_, AppState>, id: String
 
 #[tauri::command]
 fn retry_course(app: AppHandle, state: tauri::State<'_, AppState>, id: String) -> Res<usize> {
-    let n = pipeline::retry(&state.db.lock().unwrap(), &id)?;
+    let n = pipeline::retry(&state.db.lock().unwrap(), &state.paths, &id)?;
     changed(&app);
     Ok(n)
 }
