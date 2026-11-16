@@ -299,6 +299,7 @@ export const api = {
   buildEstimate: (id: string, build: BuildSettings) => invoke<BuildEstimate>("build_estimate", { id, build }),
   pauseCourse: (id: string) => invoke<void>("pause_course", { id }),
   continueCourse: (id: string) => invoke<void>("continue_course", { id }),
+  openNextWeek: (id: string) => invoke<string>("open_next_week", { id }),
   retry: (id: string) => invoke<number>("retry_course", { id }),
   remove: (id: string) => invoke<void>("delete_course", { id }),
   materials: (courseId: string) => invoke<Material[]>("list_materials", { courseId }),

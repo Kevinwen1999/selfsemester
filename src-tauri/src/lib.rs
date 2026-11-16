@@ -266,6 +266,14 @@ fn continue_course(app: AppHandle, state: tauri::State<'_, AppState>, id: String
     Ok(())
 }
 
+/// Open a running course's next week now, before its release date. Its deadlines stay the same.
+#[tauri::command]
+fn open_next_week(app: AppHandle, state: tauri::State<'_, AppState>, id: String) -> Res<String> {
+    let title = course::schedule::open_next_unit(&state.db.lock().unwrap(), &id, chrono::Utc::now())?;
+    changed(&app);
+    Ok(title)
+}
+
 #[tauri::command]
 fn retry_course(app: AppHandle, state: tauri::State<'_, AppState>, id: String) -> Res<usize> {
     let n = pipeline::retry(&state.db.lock().unwrap(), &state.paths, &id)?;
@@ -640,6 +648,7 @@ pub fn run() {
             build_levels,
             pause_course,
             continue_course,
+            open_next_week,
             build_estimate,
             retry_course,
             delete_course,

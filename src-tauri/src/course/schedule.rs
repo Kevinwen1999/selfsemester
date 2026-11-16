@@ -341,6 +341,37 @@ pub fn tick(conn: &Connection, now: DateTime<Utc>) -> rusqlite::Result<Vec<Notic
     Ok(out)
 }
 
+/// Open the course's next locked week now, ahead of its release date, for learners who want to start early. Every
+/// still-locked item of that week (lesson, graded work and any exam) is released now; deadlines stay where they were,
+/// so starting early only adds time. Returns the week's title.
+pub fn open_next_unit(conn: &Connection, course_id: &str, now: DateTime<Utc>) -> Result<String, String> {
+    let e = |e: rusqlite::Error| e.to_string();
+    let status: Option<String> =
+        conn.query_row("SELECT status FROM courses WHERE id=?1", [course_id], |r| r.get(0)).optional().map_err(e)?;
+    match status.as_deref() {
+        None => return Err("No such course.".into()),
+        Some("active") => {}
+        Some(_) => return Err("This course isn't running, so there's no week to open.".into()),
+    }
+    let next: Option<(String, String)> = conn
+        .query_row(
+            "SELECT u.id, u.title FROM items i JOIN units u ON u.id = i.unit_id
+             WHERE i.course_id=?1 AND i.state='locked' ORDER BY i.release_at, u.seq LIMIT 1",
+            [course_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(e)?;
+    let (unit_id, title) = next.ok_or("Every week of this course is already open.")?;
+    conn.execute(
+        "UPDATE items SET release_at=?3 WHERE course_id=?1 AND unit_id=?2 AND state='locked' AND release_at > ?3",
+        params![course_id, unit_id, ts(now)],
+    )
+    .map_err(e)?;
+    tick(conn, now).map_err(e)?;
+    Ok(title)
+}
+
 /// When work submitted now would count, and how late it is. Err with a reason if it can't be accepted.
 pub fn submission_window(conn: &Connection, item_id: &str, now: DateTime<Utc>) -> Result<i64, String> {
     #[allow(clippy::type_complexity)]
@@ -404,5 +435,62 @@ mod tests {
         assert_eq!(late_days(due, due), 0);
         assert_eq!(late_days(due, due + Duration::minutes(1)), 1);
         assert_eq!(late_days(due, due + Duration::hours(25)), 2);
+    }
+
+    #[test]
+    fn next_week_opens_early_with_the_same_deadlines() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let now = Utc::now();
+        let at = |days: i64| ts(now + Duration::days(days));
+        conn.execute("INSERT INTO profiles(id, name, created_at) VALUES ('me', 'Me', ?1)", [ts(now)]).unwrap();
+        conn.execute(
+            "INSERT INTO courses(id, profile_id, title, subject, status, created_at, updated_at)
+             VALUES ('c1', 'me', 'Algebra', 'Algebra', 'active', ?1, ?1)",
+            [ts(now)],
+        )
+        .unwrap();
+        for (seq, key, title) in [(1, "u01", "Week one"), (2, "u02", "Week two"), (3, "u03", "Week three")] {
+            conn.execute(
+                "INSERT INTO units(id, course_id, seq, title, summary, unit_key, week, state)
+                 VALUES (?1, 'c1', ?2, ?3, '', ?1, ?2, 'validated')",
+                params![key, seq, title],
+            )
+            .unwrap();
+        }
+        // week one is open; week two opens in 3 days (its exam in 8); week three in 10
+        #[allow(clippy::type_complexity)]
+        let rows: [(&str, &str, &str, String, Option<String>, &str); 6] = [
+            ("l1", "u01", "lesson", at(-4), None, "open"),
+            ("l2", "u02", "lesson", at(3), None, "locked"),
+            ("h2", "u02", "homework", at(3), Some(at(9)), "locked"),
+            ("e2", "u02", "exam", at(8), Some(at(10)), "locked"),
+            ("l3", "u03", "lesson", at(10), None, "locked"),
+            ("h3", "u03", "homework", at(10), Some(at(16)), "locked"),
+        ];
+        for (id, unit, kind, rel, due, state) in &rows {
+            conn.execute(
+                "INSERT INTO items(id, course_id, unit_id, kind, title, release_at, due_at, content_ref, state, weight)
+                 VALUES (?1, 'c1', ?2, ?3, ?1, ?4, ?5, 'x.json', ?6, 0.1)",
+                params![id, unit, kind, rel, due, state],
+            )
+            .unwrap();
+        }
+        let item = |id: &str| -> (String, Option<String>) {
+            conn.query_row("SELECT state, due_at FROM items WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+        };
+
+        assert_eq!(open_next_unit(&conn, "c1", now).unwrap(), "Week two");
+        for (id, _, _, _, due, _) in &rows[1..4] {
+            assert_eq!(item(id), ("open".into(), due.clone()), "{id}");
+        }
+        assert!(submission_window(&conn, "h2", now).is_ok());
+        assert_eq!(item("l3").0, "locked");
+
+        assert_eq!(open_next_unit(&conn, "c1", now).unwrap(), "Week three");
+        assert_eq!(item("h3"), ("open".into(), Some(at(16))));
+        assert!(open_next_unit(&conn, "c1", now).unwrap_err().contains("already open"));
+
+        conn.execute("UPDATE courses SET status='paused' WHERE id='c1'", []).unwrap();
+        assert!(open_next_unit(&conn, "c1", now).is_err());
     }
 }

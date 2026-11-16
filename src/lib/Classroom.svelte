@@ -61,6 +61,24 @@
     return out.sort((a, b) => b.weight - a.weight);
   });
 
+  // Starting early: the next week that still has locked work can be opened now. Its deadlines don't move.
+  const nextWeek = $derived(c.status === "active" ? c.units.find((u) => u.items.some((i) => i.state === "locked")) : undefined);
+  let confirmOpen = $state(false);
+  let opening = $state(false);
+  let openError = $state<string | null>(null);
+  async function openNext() {
+    opening = true;
+    openError = null;
+    try {
+      await api.openNextWeek(c.id);
+      confirmOpen = false;
+    } catch (e) {
+      openError = String(e);
+    } finally {
+      opening = false;
+    }
+  }
+
   function unitDone(us: ItemRow[]) {
     return us.filter(settled).length;
   }
@@ -71,6 +89,22 @@
       : "Late work isn't accepted: when a deadline passes, the item locks with a mark of 0.",
   );
 </script>
+
+{#snippet startEarly(u: CourseView["units"][number])}
+  <div class="start-early">
+    {#if confirmOpen}
+      <span class="small">Open Week {u.week}, {u.title}, now? Its lesson and work open straight away and the deadlines stay the same. This can't be undone.</span>
+      <span class="row">
+        <button class="small" onclick={openNext} disabled={opening}>Open it now</button>
+        <button class="ghost small" onclick={() => (confirmOpen = false)} disabled={opening}>Cancel</button>
+      </span>
+    {:else}
+      <span class="small muted">Want to start early? Week {u.week} can open now; its deadlines stay the same.</span>
+      <button class="ghost small" onclick={() => (confirmOpen = true)}>Start Week {u.week} now</button>
+    {/if}
+    {#if openError}<span class="small bad">{openError}</span>{/if}
+  </div>
+{/snippet}
 
 <div class="classroom" style={colorVars(c.meta, c.id)}>
   <CourseBanner id={c.id} title={c.title} meta={c.meta} origin={c.origin} subtitle={`${day(c.starts_at)} – ${day(c.ends_at)}`}>
@@ -121,7 +155,7 @@
           {/if}
           <h3>How this course works</h3>
           <ul class="how">
-            <li>It runs for {weeks} {weeks === 1 ? "week" : "weeks"}. Each week opens at 8:00 with its lesson; read it first, then do that week's work.</li>
+            <li>It runs for {weeks} {weeks === 1 ? "week" : "weeks"}. Each week opens at 8:00 with its lesson; read it first, then do that week's work. You can open the next week early; its deadlines don't move.</li>
             <li>Deadlines are at 11:59 p.m. on the day shown. {lateText}</li>
             <li>{c.strictness === "sandbox" ? "Sandbox: you can resubmit as often as you like, and your latest attempt counts. The answer key stays hidden until you choose to see it." : "Structured: you get one attempt at each piece of work, so check it before you submit."}</li>
             <li>{markedBy[c.origin]}</li>
@@ -147,6 +181,7 @@
           {:else}
             <p class="muted">Nothing open right now. The next week opens {when(items.find((i) => i.state === "locked")?.release_at)}.</p>
           {/if}
+          {#if nextWeek}{@render startEarly(nextWeek)}{/if}
         </section>
 
         <section class="card">
@@ -220,6 +255,7 @@
           <h2>{u.title}</h2>
           <span class="small muted nowrap">{unitDone(u.items)} of {u.items.length} done</span>
         </header>
+        {#if nextWeek?.key === u.key}{@render startEarly(u)}{/if}
         {#if objectives.length}
           <div class="objectives">
             <span class="small muted">By the end of this week you can:</span>
@@ -704,6 +740,16 @@
     align-items: center;
     gap: 0.75rem;
     padding: 0.55rem 0;
+    border-top: 1px solid var(--line);
+  }
+  .start-early {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
     border-top: 1px solid var(--line);
   }
   .module-items li.locked {
