@@ -101,10 +101,11 @@ pub fn claim_next(conn: &Connection, now: DateTime<Utc>) -> rusqlite::Result<Opt
 }
 
 /// Make jobs paused by a usage limit runnable now (all of them, or one course's). Returns how many.
+/// They go back to 'queued' so the UI stops calling them paused while they wait their turn behind other work.
 /// If the limit is still in force they simply pause again; a refused call uses no usage.
 pub fn resume_waiting(conn: &Connection, course_id: Option<&str>, now: DateTime<Utc>) -> rusqlite::Result<usize> {
     conn.execute(
-        "UPDATE jobs SET next_attempt_at = ?1, updated_at = ?1
+        "UPDATE jobs SET status = 'queued', next_attempt_at = NULL, updated_at = ?1
          WHERE status = 'waiting_usage' AND (?2 IS NULL OR course_id = ?2)",
         params![ts(now), course_id],
     )
@@ -282,6 +283,8 @@ mod tests {
         assert!(claim_next(&conn, t0).unwrap().is_none());
         assert_eq!(resume_waiting(&conn, Some("other"), t0).unwrap(), 0);
         assert_eq!(resume_waiting(&conn, Some(&course), t0).unwrap(), 1);
+        // No longer counted as paused while it waits its turn.
+        assert_eq!(get(&conn, id).unwrap().unwrap().status, "queued");
         assert_eq!(claim_next(&conn, t0).unwrap().unwrap().0, id);
     }
 

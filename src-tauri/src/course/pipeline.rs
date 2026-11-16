@@ -158,6 +158,60 @@ fn sources_of(conn: &Connection, id: &str) -> Result<Vec<SourceEntry>, String> {
     rows.collect::<Result<_, _>>().map_err(io)
 }
 
+/// Queue a unit's first step, its lesson; the graded work follows once the lesson is in (see `on_job_done`).
+fn queue_unit(conn: &Connection, id: &str, key: &str, feedback: Option<&str>) -> Result<(), String> {
+    let plan = plan_of(conn, id)?;
+    let srcs = sources_of(conn, id)?;
+    let mut req = prompts::unit_lesson(&plan, &srcs, key, feedback);
+    materials::attach(conn, id, &mut req, materials::Use::Write)?;
+    jobs::enqueue_with(conn, Some(id), "lesson", Some(key), jobs::PRIORITY_COMPILE, &req).map_err(io)?;
+    conn.execute("UPDATE units SET state='pending' WHERE course_id=?1 AND unit_key=?2", params![id, key]).map_err(io)?;
+    Ok(())
+}
+
+/// The reviewer's major problems, as feedback for the next draft (None when there are none).
+fn major_feedback(v: &Validation) -> Option<String> {
+    let major: Vec<String> =
+        v.issues.iter().filter(|i| i.severity == "major").map(|i| format!("- {} {}: {}", i.item_key, i.question_id, i.problem)).collect();
+    (!major.is_empty()).then(|| major.join("\n"))
+}
+
+/// Feedback from the unit's last check before `job_id`, so a redraft's graded work gets it as well as its lesson.
+fn feedback_before(conn: &Connection, id: &str, key: &str, job_id: i64) -> Result<Option<String>, String> {
+    let s: Option<String> = conn
+        .query_row(
+            "SELECT result_json FROM jobs WHERE course_id=?1 AND kind='validate' AND unit_key=?2 AND status='done' AND id<?3
+             ORDER BY id DESC LIMIT 1",
+            params![id, key, job_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(io)?
+        .flatten();
+    Ok(s.and_then(|s| serde_json::from_str::<Validation>(&s).ok()).as_ref().and_then(major_feedback))
+}
+
+/// The lesson the graded-work job `job_id` was written against.
+fn lesson_before(conn: &Connection, id: &str, key: &str, job_id: i64) -> Result<Lesson, String> {
+    let s: Option<String> = conn
+        .query_row(
+            "SELECT result_json FROM jobs WHERE course_id=?1 AND kind='lesson' AND unit_key=?2 AND status='done' AND id<?3
+             ORDER BY id DESC LIMIT 1",
+            params![id, key, job_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(io)?
+        .flatten();
+    let s = s.ok_or(format!("unit {key} has no lesson to go with its graded work"))?;
+    let d: LessonDraft = serde_json::from_str(&s).map_err(|e| e.to_string())?;
+    Ok(d.lesson)
+}
+
+fn unusable(what: &str, problem: &str) -> String {
+    format!("Claude returned an unusable {what} ({problem}), so nothing was saved. Retry to write it again.")
+}
+
 /// How many unit drafts have been queued for this unit (to allow one regeneration after validation).
 fn unit_attempts(conn: &Connection, id: &str, key: &str) -> Result<i64, String> {
     conn.query_row("SELECT count(*) FROM jobs WHERE course_id=?1 AND kind='unit' AND unit_key=?2", params![id, key], |r| r.get(0))
@@ -199,16 +253,37 @@ pub fn on_job_done(conn: &Connection, paths: &AppPaths, sealer: &Sealer, job_id:
                 .map_err(io)?;
             }
             let plan = plan_of(conn, &id)?;
-            let srcs = sources_of(conn, &id)?;
             for u in &plan.units {
-                let mut req = prompts::unit(&plan, &srcs, &u.key, None);
-                materials::attach(conn, &id, &mut req, materials::Use::Write)?;
-                jobs::enqueue_with(conn, Some(&id), "unit", Some(&u.key), jobs::PRIORITY_COMPILE, &req).map_err(io)?;
+                queue_unit(conn, &id, &u.key, None)?;
             }
+        }
+        "lesson" => {
+            let key = unit_key.ok_or("lesson job without unit")?;
+            let draft: LessonDraft = serde_json::from_value(value).map_err(|e| e.to_string())?;
+            if let Some(p) = prompts::lesson_problem(&draft.lesson) {
+                return Err(unusable("lesson", &p));
+            }
+            let plan = plan_of(conn, &id)?;
+            let srcs = sources_of(conn, &id)?;
+            let fb = feedback_before(conn, &id, &key, job_id)?;
+            let mut req = prompts::unit_items(&plan, &srcs, &key, &draft.lesson, fb.as_deref());
+            materials::attach(conn, &id, &mut req, materials::Use::Write)?;
+            jobs::enqueue_with(conn, Some(&id), "unit", Some(&key), jobs::PRIORITY_COMPILE, &req).map_err(io)?;
         }
         "unit" => {
             let key = unit_key.ok_or("unit job without unit")?;
-            let content: UnitContent = serde_json::from_value(value).map_err(|e| e.to_string())?;
+            let draft: ItemsDraft = serde_json::from_value(value).map_err(|e| e.to_string())?;
+            if let Some(p) = prompts::items_problem(&draft.items) {
+                return Err(unusable("unit", &p));
+            }
+            let lesson = match draft.lesson {
+                Some(l) => l,
+                None => lesson_before(conn, &id, &key, job_id)?,
+            };
+            if let Some(p) = prompts::lesson_problem(&lesson) {
+                return Err(unusable("lesson", &p));
+            }
+            let content = UnitContent { lesson, items: draft.items };
             let dir = paths.ensure_course(&id).map_err(|e| e.to_string())?;
             // Contains answer keys, so it's sealed.
             sealer.write_json(&dir.join("units").join(format!("{key}.json")), &content, true).map_err(|e| e.to_string())?;
@@ -219,15 +294,10 @@ pub fn on_job_done(conn: &Connection, paths: &AppPaths, sealer: &Sealer, job_id:
         "validate" => {
             let key = unit_key.ok_or("validate job without unit")?;
             let v: Validation = serde_json::from_value(value).map_err(|e| e.to_string())?;
-            let major: Vec<&Issue> = v.issues.iter().filter(|i| i.severity == "major").collect();
-            if !major.is_empty() && unit_attempts(conn, &id, &key)? < 2 {
-                let plan = plan_of(conn, &id)?;
-                let srcs = sources_of(conn, &id)?;
-                let fb = major.iter().map(|i| format!("- {} {}: {}", i.item_key, i.question_id, i.problem)).collect::<Vec<_>>().join("\n");
-                let mut req = prompts::unit(&plan, &srcs, &key, Some(&fb));
-                materials::attach(conn, &id, &mut req, materials::Use::Write)?;
-                jobs::enqueue_with(conn, Some(&id), "unit", Some(&key), jobs::PRIORITY_COMPILE, &req).map_err(io)?;
-                conn.execute("UPDATE units SET state='pending' WHERE course_id=?1 AND unit_key=?2", params![id, key]).map_err(io)?;
+            if let Some(fb) = major_feedback(&v)
+                && unit_attempts(conn, &id, &key)? < 2
+            {
+                queue_unit(conn, &id, &key, Some(&fb))?;
                 return Ok(None);
             }
             let warnings: Vec<String> = v.issues.iter().map(|i| format!("{} ({}): {}", i.item_key, i.severity, i.problem)).collect();
@@ -289,7 +359,25 @@ pub fn on_job_failed(conn: &Connection, job_id: i64) -> Result<(), String> {
 }
 
 /// Re-queue a course's failed jobs.
+/// A unit job from an older version (lesson and graded work in one call, which tends to time out) isn't re-run:
+/// the unit is rebuilt in two steps instead. A failed lesson is rebuilt too, so it picks up the current prompt.
+/// So is any unit left unfinished with nothing queued for it.
 pub fn retry(conn: &Connection, id: &str) -> Result<usize, String> {
+    conn.execute(
+        "UPDATE jobs SET status='cancelled', updated_at=?2 WHERE course_id=?1 AND kind='lesson' AND status='failed'",
+        params![id, db::now_utc()],
+    )
+    .map_err(io)?;
+    let failed_units: Vec<(i64, String)> = conn
+        .prepare("SELECT id, request_json FROM jobs WHERE course_id=?1 AND kind='unit' AND status='failed'")
+        .and_then(|mut st| st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?.collect())
+        .map_err(io)?;
+    for (job, req) in failed_units {
+        let req: Value = serde_json::from_str(&req).unwrap_or(Value::Null);
+        if req.pointer("/schema/properties/lesson").is_some() {
+            conn.execute("UPDATE jobs SET status='cancelled', updated_at=?2 WHERE id=?1", params![job, db::now_utc()]).map_err(io)?;
+        }
+    }
     let n = conn
         .execute(
             "UPDATE jobs SET status='queued', attempts=0, error=NULL, next_attempt_at=NULL, updated_at=?2
@@ -297,8 +385,36 @@ pub fn retry(conn: &Connection, id: &str) -> Result<usize, String> {
             params![id, db::now_utc()],
         )
         .map_err(io)?;
+    let rebuilt = requeue_stalled_units(conn, id)?;
     conn.execute("UPDATE courses SET error=NULL WHERE id=?1", [id]).map_err(io)?;
-    Ok(n)
+    Ok(n + rebuilt)
+}
+
+/// While compiling, queue a fresh build for every unfinished unit that has no work queued, running or waiting.
+fn requeue_stalled_units(conn: &Connection, id: &str) -> Result<usize, String> {
+    let (status, sources_done): (String, i64) = conn
+        .query_row(
+            "SELECT status, (SELECT count(*) FROM jobs WHERE course_id=?1 AND kind='sources' AND status='done') FROM courses WHERE id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(io)?;
+    if status != "compiling" || sources_done == 0 {
+        return Ok(0);
+    }
+    let stalled: Vec<String> = conn
+        .prepare(
+            "SELECT unit_key FROM units u WHERE course_id=?1 AND state != 'validated' AND NOT EXISTS (
+               SELECT 1 FROM jobs j WHERE j.course_id=u.course_id AND j.unit_key=u.unit_key
+                 AND j.kind IN ('lesson','unit','validate') AND j.status IN ('queued','running','waiting_usage'))
+             ORDER BY seq",
+        )
+        .and_then(|mut st| st.query_map([id], |r| r.get(0))?.collect())
+        .map_err(io)?;
+    for key in &stalled {
+        queue_unit(conn, id, key, None)?;
+    }
+    Ok(stalled.len())
 }
 
 /// Remove a course and its files. Its finished archive in Documents (if any) is kept.
@@ -352,16 +468,53 @@ mod tests {
                 "rubric":[{"criterion":"method","points":20,"description":""}],
                 "answer_key":[{"question_id":"e1","answer":"...","explanation":"","tolerance":0}], "due_days":2}));
         }
-        json!({"lesson":{"title": format!("Lesson {key}"),"markdown":"Text\n\n## Summary\n\n- point","est_minutes":30,"sources_used":[]},"items":items})
+        json!({"items": items})
     }
 
-    #[test]
-    fn whole_course_lifecycle() {
+    fn lesson_json(key: &str) -> Value {
+        let body = "Explanation with a worked example. ".repeat(60);
+        json!({"lesson":{"title": format!("Lesson {key}"),"markdown": format!("{body}\n\n## Summary\n\n- point"),"est_minutes":30,"sources_used":[]}})
+    }
+
+    /// A course with its plan approved and sources found: lesson jobs for u01 and u02 are queued.
+    fn compiling_course(conn: &Connection, paths: &AppPaths, sealer: &Sealer) -> String {
+        let id = create(conn, "Quantum mechanics 1", "").unwrap();
+        answer(conn, paths, sealer, json!({"questions":[{"id":"goal","text":"Goal?","kind":"text","options":[]}]}));
+        answer_intake(conn, &id, &json!({"goal":"learn"})).unwrap();
+        answer(conn, paths, sealer, crate::course::prompts::tests::sample_plan());
+        let start = (Utc::now() - Duration::days(1)).date_naive();
+        approve(conn, &id, start, &LatePolicy::Penalty { per_day: 10.0, max_days: 2 }, Strictness::Structured, true).unwrap();
+        answer(conn, paths, sealer, json!({"sources":[{"url":"https://openstax.org/x","title":"OpenStax","licence":"CC BY 4.0",
+            "attribution":"OpenStax","free":true,"unit_keys":["u01","u02"],"note":""}]}));
+        id
+    }
+
+    fn setup() -> (tempfile::TempDir, AppPaths, Connection, Sealer) {
         let tmp = tempfile::tempdir().unwrap();
         let paths = AppPaths::rooted(&tmp.path().join("l"), &tmp.path().join("d"));
         paths.ensure().unwrap();
         let conn = db::open_in_memory().unwrap();
         let sealer = Sealer::load(&conn).unwrap();
+        (tmp, paths, conn, sealer)
+    }
+
+    /// Like `answer`, but returns what `on_job_done` said (the worker marks the job failed on Err).
+    fn try_answer(conn: &Connection, paths: &AppPaths, sealer: &Sealer, value: Value) -> (i64, Result<Option<schedule::Notice>, String>) {
+        let (id, _req) = jobs::claim_next(conn, Utc::now()).unwrap().expect("a queued job");
+        let out = crate::claude::StageOutput { value, usage: Default::default(), model: "test-model".into() };
+        jobs::finish(conn, id, "test", &Ok(out), Utc::now()).unwrap();
+        (id, on_job_done(conn, paths, sealer, id, "test-model"))
+    }
+
+    fn next_kind(conn: &Connection) -> Option<(String, String)> {
+        conn.query_row("SELECT kind, unit_key FROM jobs WHERE status='queued' ORDER BY priority DESC, id LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
+            .unwrap()
+    }
+
+    #[test]
+    fn whole_course_lifecycle() {
+        let (_tmp, paths, conn, sealer) = setup();
 
         let id = create(&conn, "Quantum mechanics 1", "").unwrap();
         assert_eq!(status(&conn, &id), "intake");
@@ -378,11 +531,19 @@ mod tests {
         assert_eq!(status(&conn, &id), "compiling");
         answer(&conn, &paths, &sealer, json!({"sources":[{"url":"https://openstax.org/x","title":"OpenStax","licence":"CC BY 4.0",
             "attribution":"OpenStax","free":true,"unit_keys":["u01","u02"],"note":""}]}));
-        // Two unit jobs, then a validation per unit. u01 validation reports a major issue once -> regenerated.
+        // Each unit: its lesson, then its graded work, then a check. u01's check reports a major issue once -> redrafted.
+        answer(&conn, &paths, &sealer, lesson_json("u01"));
+        answer(&conn, &paths, &sealer, lesson_json("u02"));
         answer(&conn, &paths, &sealer, unit_json("u01", false));
         answer(&conn, &paths, &sealer, unit_json("u02", true));
         answer(&conn, &paths, &sealer, json!({"ok":false,"issues":[{"item_key":"u01-quiz","question_id":"q1","problem":"wrong","severity":"major"}]}));
         answer(&conn, &paths, &sealer, json!({"ok":true,"issues":[]})); // u02 validated
+        assert_eq!(next_kind(&conn), Some(("lesson".into(), "u01".into()))); // the redraft starts with the lesson
+        answer(&conn, &paths, &sealer, lesson_json("u01"));
+        // The redraft's graded work is told what the reviewer found.
+        let (_, req) = jobs::claim_next(&conn, Utc::now()).unwrap().unwrap();
+        assert!(req.prompt.contains("u01-quiz q1: wrong"));
+        conn.execute("UPDATE jobs SET status='queued' WHERE status='running'", []).unwrap();
         answer(&conn, &paths, &sealer, unit_json("u01", false)); // regenerated u01
         let n = answer(&conn, &paths, &sealer, json!({"ok":true,"issues":[]})).expect("course ready notice");
         assert!(n.title.contains("ready"));
@@ -501,6 +662,59 @@ mod tests {
     }
 
     #[test]
+    fn placeholder_drafts_fail_and_never_replace_a_unit() {
+        let (_tmp, paths, conn, sealer) = setup();
+        let id = compiling_course(&conn, &paths, &sealer);
+        // A stub lesson fails its job: no graded-work job is queued for it.
+        let stub = json!({"lesson":{"title":"test","markdown":"PLACEHOLDER","est_minutes":480,"sources_used":[]}});
+        let (_, r) = try_answer(&conn, &paths, &sealer, stub);
+        assert!(r.unwrap_err().contains("unusable lesson"));
+        let n: i64 = conn.query_row("SELECT count(*) FROM jobs WHERE kind='unit' AND unit_key='u01'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0);
+        // Empty graded work fails too, and nothing is sealed or marked generated.
+        answer(&conn, &paths, &sealer, lesson_json("u02"));
+        let (_, r) = try_answer(&conn, &paths, &sealer, json!({"items": []}));
+        assert!(r.unwrap_err().contains("no graded work"));
+        assert!(!paths.course_dir(&id).join("units").join("u02.json").exists());
+        let st: String = conn.query_row("SELECT state FROM units WHERE course_id=?1 AND unit_key='u02'", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(st, "pending");
+    }
+
+    #[test]
+    fn retry_rebuilds_old_style_and_stalled_units() {
+        let (_tmp, paths, conn, sealer) = setup();
+        let id = compiling_course(&conn, &paths, &sealer);
+        // u01 finishes. u02 is an old one-call unit job that keeps timing out.
+        answer(&conn, &paths, &sealer, lesson_json("u01"));
+        conn.execute("UPDATE jobs SET status='cancelled' WHERE kind='lesson' AND unit_key='u02'", []).unwrap();
+        let plan = plan_of(&conn, &id).unwrap();
+        let mut old = crate::course::prompts::unit_lesson(&plan, &[], "u02", None);
+        old.schema = json!({"type":"object","properties":{"lesson":{},"items":{}}});
+        let old_job = jobs::enqueue_with(&conn, Some(&id), "unit", Some("u02"), jobs::PRIORITY_COMPILE, &old).unwrap();
+        conn.execute("UPDATE jobs SET status='failed', error='Claude Code timed out after 1200 s' WHERE id=?1", [old_job]).unwrap();
+        answer(&conn, &paths, &sealer, unit_json("u01", false));
+        answer(&conn, &paths, &sealer, json!({"ok":true,"issues":[]}));
+        // Retry cancels the old job and starts u02 again from its lesson.
+        assert_eq!(retry(&conn, &id).unwrap(), 1);
+        assert_eq!(jobs::get(&conn, old_job).unwrap().unwrap().status, "cancelled");
+        assert_eq!(next_kind(&conn), Some(("lesson".into(), "u02".into())));
+        // A unit marked validated by mistake can be reset to pending, and Retry rebuilds it too.
+        conn.execute("UPDATE units SET state='pending' WHERE course_id=?1 AND unit_key='u01'", [&id]).unwrap();
+        assert_eq!(retry(&conn, &id).unwrap(), 1);
+        // Nothing is queued twice.
+        assert_eq!(retry(&conn, &id).unwrap(), 0);
+        let lessons: i64 = conn.query_row("SELECT count(*) FROM jobs WHERE kind='lesson' AND status='queued'", [], |r| r.get(0)).unwrap();
+        assert_eq!(lessons, 2);
+        // A failed lesson is rebuilt from the current prompt rather than re-run as stored.
+        conn.execute("UPDATE jobs SET status='failed', request_json='{}' WHERE kind='lesson' AND unit_key='u02' AND status='queued'", []).unwrap();
+        assert_eq!(retry(&conn, &id).unwrap(), 1);
+        let req: String = conn
+            .query_row("SELECT request_json FROM jobs WHERE kind='lesson' AND unit_key='u02' AND status='queued'", [], |r| r.get(0))
+            .unwrap();
+        assert!(req.contains("NOW WRITE THE LESSON"));
+    }
+
+    #[test]
     fn bundle_choice_replans() {
         let conn = db::open_in_memory().unwrap();
         let id = create(&conn, "QM 1, 2 and 3", "").unwrap();
@@ -559,8 +773,12 @@ mod live_tests {
         assert!(!src.sources.is_empty());
 
         let key = plan.units[0].key.clone();
-        let unit: UnitContent = serde_json::from_value(run("4-unit", &prompts::unit(&plan, &src.sources, &key, None))).unwrap();
-        assert!(!unit.items.is_empty());
+        let lesson: LessonDraft = serde_json::from_value(run("4a-lesson", &prompts::unit_lesson(&plan, &src.sources, &key, None))).unwrap();
+        let items: ItemsDraft =
+            serde_json::from_value(run("4b-items", &prompts::unit_items(&plan, &src.sources, &key, &lesson.lesson, None))).unwrap();
+        assert!(!items.items.is_empty());
+        let unit = UnitContent { lesson: lesson.lesson, items: items.items };
+        save("4-unit", &serde_json::to_value(&unit).unwrap());
         let _v: Validation = serde_json::from_value(run("5-validate", &prompts::validate(&plan, &key, &unit))).unwrap();
         println!("saved to {}", out_dir.display());
     }

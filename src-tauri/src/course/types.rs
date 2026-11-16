@@ -144,6 +144,21 @@ pub struct UnitContent {
     pub items: Vec<GenItem>,
 }
 
+/// What the lesson step (4a) returns.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LessonDraft {
+    pub lesson: Lesson,
+}
+
+/// What the graded-work step (4b) returns. `lesson` is only there in unit jobs queued by older versions, which
+/// wrote the lesson and the graded work in one call.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ItemsDraft {
+    #[serde(default)]
+    pub lesson: Option<Lesson>,
+    pub items: Vec<GenItem>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Lesson {
     pub title: String,

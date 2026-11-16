@@ -98,6 +98,9 @@ pub enum RunError {
     Timeout(u64),
     #[error("Claude Code returned an error: {0}")]
     Claude(String),
+    /// Claude Code gave up after the model's answers failed the schema several times. Often fine on another try.
+    #[error("Claude couldn't produce a valid answer: {0}")]
+    NoValidOutput(String),
     #[error("couldn't read Claude Code's answer: {0}")]
     BadOutput(String),
     #[error("request too large for the command line: {0}")]
@@ -109,7 +112,7 @@ pub enum RunError {
 impl RunError {
     /// Worth retrying later without changing the request.
     pub fn is_transient(&self) -> bool {
-        matches!(self, RunError::UsageLimited { .. } | RunError::Timeout(_) | RunError::Io(_))
+        matches!(self, RunError::UsageLimited { .. } | RunError::Timeout(_) | RunError::NoValidOutput(_) | RunError::Io(_))
     }
 }
 

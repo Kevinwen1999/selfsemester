@@ -11,6 +11,7 @@ fn default_secs(kind: &str) -> f64 {
         "intake" => 10.0,
         "plan" => 45.0,
         "sources" => 30.0,
+        "lesson" => 120.0,
         "unit" => 190.0,
         "validate" => 60.0,
         "mark" => 60.0,
@@ -76,7 +77,9 @@ pub fn course(conn: &Connection, course_id: &str, now: DateTime<Utc>) -> rusqlit
             (stage.to_string(), t, t)
         }
         "compiling" => {
-            let (src, unit, val) = (typical_secs(conn, "sources")?, typical_secs(conn, "unit")?, typical_secs(conn, "validate")?);
+            // A unit is its lesson, then its graded work, then a check.
+            let (src, val) = (typical_secs(conn, "sources")?, typical_secs(conn, "validate")?);
+            let unit = typical_secs(conn, "lesson")? + typical_secs(conn, "unit")?;
             let mut st = conn.prepare("SELECT state FROM units WHERE course_id=?1")?;
             let states: Vec<String> = st.query_map([course_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
             let sources_done: bool = conn
