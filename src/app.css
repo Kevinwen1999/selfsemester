@@ -7,6 +7,7 @@
 :root {
   --hue: 262;
   --text-scale: 1;
+  --reading-scale: 1;
   --accent-l: 0.47;
   --accent-c: 0.15;
   --on-accent: #ffffff;
@@ -329,7 +330,8 @@ tbody tr:hover td { background: color-mix(in oklch, var(--accent) 5%, transparen
 .offscreen-lazy { content-visibility: auto; contain-intrinsic-size: auto 320px; }
 
 /* Lesson / rendered Markdown */
-.prose { font-size: 1.05rem; line-height: 1.7; max-width: 42rem; }
+/* --reading-scale is the lesson text size the learner picks on the reading page; the line length grows with it. */
+.prose { font-size: calc(1.05rem * var(--reading-scale, 1)); line-height: 1.7; max-width: 40em; }
 .prose h1, .prose h2, .prose h3 { margin-top: 1.6em; }
 .prose h1:first-child { margin-top: 0; }
 .prose pre { background: var(--sidebar); padding: 0.8rem 1rem; border-radius: var(--radius-sm); overflow-x: auto; }

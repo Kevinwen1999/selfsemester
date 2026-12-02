@@ -13,6 +13,17 @@
   import { trackStudy } from "#lib/study.ts";
   import FileList from "#lib/FileList.svelte";
   import { audioPlayer, credits } from "#lib/audio.ts";
+  import TextZoom from "#lib/TextZoom.svelte";
+  import { zoomReading } from "#lib/prefs.svelte.ts";
+
+  // Ctrl+plus / Ctrl+minus / Ctrl+0 change the lesson text size here, like zooming in a browser.
+  function zoomKeys(e: KeyboardEvent) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    const dir = e.key === "+" || e.key === "=" ? 1 : e.key === "-" || e.key === "_" ? -1 : e.key === "0" ? 0 : null;
+    if (dir == null) return;
+    e.preventDefault();
+    zoomReading(dir);
+  }
 
   const id = $derived(page.params.id ?? "");
   $effect(() => trackStudy(id));
@@ -182,6 +193,8 @@
   const courseHref = $derived(v ? `/course/${encodeURIComponent(v.item.course_id)}` : "/courses");
 </script>
 
+<svelte:window onkeydown={zoomKeys} />
+
 {#if error}<p class="note bad">{error}</p>{/if}
 
 {#if v}
@@ -206,6 +219,7 @@
       {/if}
       {#if readMinutes}<span class="chip"><Icon name="clock" size={14} /> About {readMinutes} min read</span>{/if}
       {#if sandbox && v.item.kind !== "lesson"}<span class="chip">Sandbox{v.attempts ? ` · attempt ${v.attempts}` : ""}</span>{/if}
+      {#if v.item.state !== "locked"}<span class="zoom-slot"><TextZoom /></span>{/if}
     </div>
   {/if}
 
@@ -216,7 +230,7 @@
   {:else if v.lesson != null}
     <div class="read-progress" class:in-focus={focus} style="transform: scaleX({readShare})" aria-hidden="true"></div>
     <div class="reader" class:focus bind:this={reader}>
-      {#if focus}<button class="ghost exit" onclick={() => (focus = false)}>Exit reading mode</button>{/if}
+      {#if focus}<span class="focus-bar"><TextZoom /><button class="ghost" onclick={() => (focus = false)}>Exit reading mode</button></span>{/if}
       <FileList courseId={v.item.course_id} files={v.files ?? []} title="Lesson files" />
       <article class="prose" use:audioPlayer={v.item.course_id}>{@html render(lessonBody, v.audio ?? {})}</article>
       {#if credits(v.audio ?? {}).length}
@@ -732,18 +746,24 @@
     inset: 0;
     background: var(--bg);
     overflow-y: auto;
-    padding: 3rem max(1.5rem, calc((100vw - 42rem) / 2)) 4rem;
+    padding: 3rem max(1.5rem, calc((100vw - 42rem * var(--reading-scale, 1)) / 2)) 4rem;
     z-index: 10;
   }
-  .exit {
+  .focus-bar {
     position: fixed;
     top: 0.75rem;
     right: 1rem;
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
     opacity: 0.4;
   }
-  .exit:hover,
-  .exit:focus-visible {
+  .focus-bar:hover,
+  .focus-bar:focus-within {
     opacity: 1;
+  }
+  .zoom-slot {
+    margin-left: auto;
   }
   .end {
     margin-top: 2rem;

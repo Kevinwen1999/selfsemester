@@ -103,6 +103,11 @@
   </div>
 
   <div class="setting">
+    <div class="name">Lesson text size<span class="hint">{prefs.readingScale}% · lessons and questions, on top of the text size above. Also A− / A+ or Ctrl+plus and Ctrl+minus while reading.</span></div>
+    {@render seg("readingScale", [{ value: 90, label: "Small" }, { value: 100, label: "Default" }, { value: 125, label: "Large" }, { value: 150, label: "Larger" }, { value: 200, label: "Huge" }], "Lesson text size")}
+  </div>
+
+  <div class="setting">
     <div class="name">Density<span class="hint">Space between and inside cards.</span></div>
     {@render seg("density", [{ value: "compact", label: "Compact" }, { value: "comfortable", label: "Comfortable" }, { value: "spacious", label: "Spacious" }], "Density")}
   </div>

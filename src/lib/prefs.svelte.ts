@@ -16,6 +16,8 @@ export type Prefs = {
   darkTheme: DarkTheme;
   accent: Accent;
   textScale: number;
+  /** Size of lesson and question text, in percent, on top of textScale. Changed from the reading page. */
+  readingScale: number;
   density: "compact" | "comfortable" | "spacious";
   corners: "sharp" | "rounded" | "round";
   width: "auto" | "normal" | "wide" | "full";
@@ -37,6 +39,7 @@ export const defaults: Prefs = {
   darkTheme: "classic",
   accent: "theme",
   textScale: 100,
+  readingScale: 100,
   density: "comfortable",
   corners: "rounded",
   width: "auto",
@@ -117,6 +120,7 @@ export function apply(p: Prefs = prefs) {
   if (hue == null) root.style.removeProperty("--hue");
   else root.style.setProperty("--hue", String(hue));
   root.style.setProperty("--text-scale", String(p.textScale / 100));
+  root.style.setProperty("--reading-scale", String(p.readingScale / 100));
 }
 
 export function save() {
@@ -126,6 +130,18 @@ export function save() {
     /* nothing to do: the choice still applies until the app closes */
   }
   apply();
+}
+
+/** The reading sizes offered, smallest to largest. */
+export const readingSteps = [80, 90, 100, 110, 125, 150, 175, 200];
+
+/** Make lesson text one step larger (+1) or smaller (-1), or back to normal (0). */
+export function zoomReading(dir: -1 | 0 | 1) {
+  const now = prefs.readingScale;
+  if (dir === 0) prefs.readingScale = 100;
+  else if (dir > 0) prefs.readingScale = readingSteps.find((s) => s > now) ?? readingSteps[readingSteps.length - 1];
+  else prefs.readingScale = [...readingSteps].reverse().find((s) => s < now) ?? readingSteps[0];
+  save();
 }
 
 export function reset() {

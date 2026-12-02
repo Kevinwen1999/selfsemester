@@ -22,4 +22,5 @@
   root.dataset.motion = reduced ? "reduced" : "full";
   if (hues[p.accent]) root.style.setProperty("--hue", String(hues[p.accent]));
   root.style.setProperty("--text-scale", String((p.textScale || 100) / 100));
+  root.style.setProperty("--reading-scale", String((p.readingScale || 100) / 100));
 })();
