@@ -5,6 +5,7 @@
   import { onMount } from "svelte";
   import { api, live, type JobSummary } from "#lib/api.ts";
   import { openUrl } from "@tauri-apps/plugin-opener";
+  import { inBrowser } from "#lib/ipc.ts";
   import { stageLabel, when, whenAtEnd } from "#lib/format.ts";
   import { goto } from "$app/navigation";
   import { apply, prefs, save, watchSystem } from "#lib/prefs.svelte.ts";
@@ -33,7 +34,7 @@
     api.tools().then((v) => (toolSetup = v)).catch(() => {});
   }
 
-  const nav = [
+  const allNav = [
     { href: "/", label: "Today", icon: "today" },
     { href: "/courses", label: "Courses", icon: "courses" },
     { href: "/insights", label: "Insights", icon: "insights" },
@@ -42,6 +43,8 @@
     { href: "/transcript", label: "Transcript", icon: "transcript" },
     { href: "/settings", label: "Settings", icon: "settings" },
   ];
+  // Courses are made in the desktop app; the web interface is for reading them and doing their work.
+  const nav = inBrowser ? allNav.filter((n) => n.href !== "/new" && n.href !== "/build") : allNav;
   // In a small window the sidebar shrinks to icons by itself, so the page keeps its room.
   let windowWidth = $state(1200);
   const autoCompact = $derived(windowWidth < 980);
@@ -72,7 +75,8 @@
     const href = a?.getAttribute("href") ?? "";
     if (/^https?:\/\//i.test(href)) {
       e.preventDefault();
-      openUrl(href).catch(() => {});
+      if (inBrowser) window.open(href, "_blank", "noopener,noreferrer");
+      else openUrl(href).catch(() => {});
     }
   }
 

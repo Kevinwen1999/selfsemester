@@ -15,6 +15,7 @@
   import { audioPlayer, credits } from "#lib/audio.ts";
   import TextZoom from "#lib/TextZoom.svelte";
   import { zoomReading } from "#lib/prefs.svelte.ts";
+  import { inBrowser, upload } from "#lib/ipc.ts";
 
   // Ctrl+plus / Ctrl+minus / Ctrl+0 change the lesson text size here, like zooming in a browser.
   function zoomKeys(e: KeyboardEvent) {
@@ -67,7 +68,29 @@
   const answering = $derived(!!v && (v.item.state === "open" || (v.can_resubmit && retrying)));
   const needsText = $derived(!!content && !isQuiz && content.questions.some((q) => q.type === "short" || q.type === "long"));
 
+  // In a browser the files are chosen with the browser's own picker and sent to the app first.
+  let browserPicker = $state<HTMLInputElement | null>(null);
+  async function uploadPicked(e: Event) {
+    const input = e.currentTarget as HTMLInputElement;
+    const chosen = [...(input.files ?? [])];
+    input.value = "";
+    if (!chosen.length) return;
+    busy = true;
+    error = null;
+    try {
+      for (const f of chosen) files = [...files, await upload(f)];
+    } catch (err) {
+      error = String(err);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function pickFiles() {
+    if (inBrowser) {
+      browserPicker?.click();
+      return;
+    }
     const picked = await open({
       multiple: true,
       title: "Choose photos or PDFs of your work",
@@ -320,6 +343,7 @@
           <div class="field">
             <div class="row">
               <button class="ghost" type="button" onclick={pickFiles}>Add photos or PDFs</button>
+              {#if inBrowser}<input bind:this={browserPicker} type="file" multiple accept="image/png,image/jpeg,image/webp,image/gif,application/pdf" onchange={uploadPicked} hidden />{/if}
               <span class="small muted">e.g. handwritten working</span>
             </div>
             {#if files.length}

@@ -12,7 +12,7 @@
 // area) fills each slot with a sandboxed frame served by the app (src-tauri/src/widget.rs). The frame can't reach
 // the network, the app or your files, and it's given the theme's colours as CSS variables so it matches the page.
 
-import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { invoke, widgetBase } from "#lib/ipc.ts";
 import type { Tool } from "#lib/api.ts";
 
 const html = new Map<string, string>();
@@ -100,7 +100,7 @@ async function mount(slot: HTMLElement) {
     frame.setAttribute("referrerpolicy", "no-referrer");
     frame.setAttribute("allow", "");
     frame.title = slot.dataset.title || "Interactive figure";
-    frame.src = `${convertFileSrc("", "widget")}w/${id}?${new URLSearchParams(themeColours())}`;
+    frame.src = `${widgetBase()}w/${id}?${new URLSearchParams(themeColours())}`;
     slot.replaceChildren(frame);
     frames.add(frame);
   } catch (e) {

@@ -5,6 +5,7 @@ pub mod db;
 pub mod demo;
 pub mod paths;
 pub mod tools;
+pub mod web;
 pub mod widget;
 pub mod worker;
 
@@ -47,6 +48,7 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 
 /// Tell every window that data changed, so open screens reload.
 fn changed(app: &AppHandle) {
+    web::bump();
     let _ = app.emit("data-changed", ());
 }
 
@@ -718,6 +720,36 @@ fn clear_study_time(app: AppHandle, state: tauri::State<'_, AppState>) -> Res<us
     Ok(n)
 }
 
+// ---------- web interface (see web.rs) ----------
+
+#[derive(Serialize)]
+struct WebView {
+    /// The port it's serving on now, if it is.
+    running: Option<u16>,
+    /// The port saved in settings (None: off).
+    port: Option<u16>,
+}
+
+#[tauri::command]
+fn web_settings(app: AppHandle, state: tauri::State<'_, AppState>) -> Res<WebView> {
+    use tauri::Manager;
+    let port = db::get_setting(&state.db.lock().unwrap(), web::PORT_SETTING).map_err(err)?.and_then(|p| p.parse().ok());
+    Ok(WebView { running: app.state::<web::Web>().port(), port })
+}
+
+/// Turn the web interface on at `port`, or off (None). Saved, so it comes back on when the app starts.
+#[tauri::command]
+fn set_web(app: AppHandle, state: tauri::State<'_, AppState>, port: Option<u16>) -> Res<WebView> {
+    match port {
+        Some(p) if p < 1024 => return Err("Pick a port from 1024 to 65535.".into()),
+        Some(p) => web::start(&app, p)?,
+        None => web::stop(&app),
+    }
+    let saved = port.map(|p| p.to_string()).unwrap_or_default();
+    db::set_setting(&state.db.lock().unwrap(), web::PORT_SETTING, &saved).map_err(err)?;
+    web_settings(app.clone(), state)
+}
+
 /// Open one of the app's own folders (course archive, Documents folder) in File Explorer.
 #[tauri::command]
 fn open_folder(app: AppHandle, state: tauri::State<'_, AppState>, path: String) -> Res<()> {
@@ -765,6 +797,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(AppState { startup, paths, db, runner, backend, sealer })
         .manage(widget::Store::default())
+        .manage(web::Web::default())
         .register_uri_scheme_protocol("widget", |ctx, request| {
             use tauri::Manager;
             let app = ctx.app_handle();
@@ -772,6 +805,11 @@ pub fn run() {
         })
         .setup(move |app| {
             worker.clone().spawn(Arc::new(TauriShell(app.handle().clone())));
+            if let Some(port) = web::configured_port(&audio_db.lock().unwrap())
+                && let Err(e) = web::start(app.handle(), port)
+            {
+                eprintln!("web interface: {e}");
+            }
             // Tools fixed since they were installed are downloaded again, quietly, in the background.
             let (tool_paths, tool_db, tool_app) = (audio_paths.clone(), audio_db.clone(), app.handle().clone());
             std::thread::spawn(move || {
@@ -821,6 +859,8 @@ pub fn run() {
             build_remaining,
             continue_course,
             open_next_week,
+            web_settings,
+            set_web,
             build_estimate,
             retry_course,
             delete_course,

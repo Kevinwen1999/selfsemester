@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { inBrowser } from "#lib/ipc.ts";
   import { onMount } from "svelte";
   import { api, live, type CourseCard } from "#lib/api.ts";
   import { pct, statusLabel, when } from "#lib/format.ts";
@@ -25,8 +26,10 @@
 <div class="spread">
   <h1>Courses</h1>
   <div class="row">
-    <a class="button ghost" href="/build">Write a course</a>
-    <a class="button" href="/new">New course</a>
+    {#if !inBrowser}
+      <a class="button ghost" href="/build">Write a course</a>
+      <a class="button" href="/new">New course</a>
+    {/if}
   </div>
 </div>
 <p class="lead">Everything you're enrolled in, and what you've finished.</p>

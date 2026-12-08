@@ -8,9 +8,13 @@
   import AiServices from "#lib/AiServices.svelte";
   import { jobsOnClaude } from "#lib/ai.ts";
   import FitReport from "#lib/FitReport.svelte";
+  import WebSettings from "#lib/WebSettings.svelte";
+  import { inBrowser } from "#lib/ipc.ts";
   import type { AiView } from "#lib/api.ts";
 
-  const sections = [
+  // In a browser (the web interface) only how the pages look can be set; the rest is for the desktop app.
+  const browserSections = ["appearance", "layout", "performance", "study", "shortcuts"];
+  const allSections = [
     { id: "whats-new", label: "What's new" },
     { id: "appearance", label: "Appearance" },
     { id: "layout", label: "Layout" },
@@ -21,8 +25,10 @@
     { id: "sounds", label: "Lesson sounds" },
     { id: "claude", label: "Claude Code" },
     { id: "ai-service", label: "AI services" },
+    { id: "web", label: "Web interface" },
     { id: "data", label: "Data and backups" },
   ];
+  const sections = inBrowser ? allSections.filter((s) => browserSections.includes(s.id)) : allSections;
 
   let status = $state<AppStatus | null>(null);
   let loadError = $state<string | null>(null);
@@ -95,6 +101,7 @@
   const ready = $derived(!!status?.claude.installed && !!status?.claude.logged_in);
   const onClaude = $derived(ai ? jobsOnClaude(ai.roles) : 4);
   onMount(() => {
+    if (inBrowser) return;
     refresh();
     loadBackups();
     api.audioOnline().then((on) => (soundsOnline = on)).catch(() => {});
@@ -111,10 +118,15 @@
 </nav>
 
 <div class="settings-body">
+{#if inBrowser}
+<p class="note">This is the web interface, so only how pages look in this browser can be set here. Everything else is in the SelfSemester desktop app.</p>
+{:else}
 <PatchNotes />
+{/if}
 
 <DisplaySettings />
 
+{#if !inBrowser}
 <section class="card" id="tools">
   <h2>Tools</h2>
   <p class="small muted">
@@ -206,6 +218,8 @@
   {/if}
 </section>
 
+<WebSettings />
+
 <section class="card" id="data">
   <div class="spread">
     <h2>Your data and backups</h2>
@@ -256,6 +270,7 @@
     </dl>
     <p class="small muted">SelfSemester {status.startup.version} · database schema v{status.schema_version}</p>
   </section>
+{/if}
 {/if}
 </div>
 </div>

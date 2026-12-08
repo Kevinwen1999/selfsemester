@@ -1,6 +1,5 @@
 import type { Found } from "#lib/audio.ts";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { inBrowser, invoke, listen, openServed } from "#lib/ipc.ts";
 
 export type JobSummary = {
   queued: number;
@@ -389,7 +388,8 @@ export const api = {
   addMaterials: (courseId: string, files: string[]) => invoke<number>("add_materials", { courseId, files }),
   addNote: (courseId: string, title: string, text: string) => invoke<void>("add_material_note", { courseId, title, text }),
   removeMaterial: (id: string) => invoke<void>("remove_material", { id }),
-  openMaterial: (id: string) => invoke<void>("open_material", { id }),
+  openMaterial: (id: string) =>
+    inBrowser ? Promise.resolve(openServed(`/files/material/${encodeURIComponent(id)}`)) : invoke<void>("open_material", { id }),
   today: () => invoke<Today>("today"),
   item: (id: string) => invoke<ItemView>("get_item", { id }),
   audioOnline: () => invoke<boolean>("audio_online"),
@@ -415,7 +415,10 @@ export const api = {
   builderAttach: (id: string, files: string[]) => invoke<Attachment[]>("builder_attach", { id, files }),
   builderFileText: (id: string, file: string) => invoke<string>("builder_file_text", { id, file }),
   builderRemoveFile: (id: string, file: string) => invoke<void>("builder_remove_file", { id, file }),
-  openCourseFile: (courseId: string, file: string) => invoke<void>("open_course_file", { courseId, file }),
+  openCourseFile: (courseId: string, file: string) =>
+    inBrowser
+      ? Promise.resolve(openServed(`/files/course/${encodeURIComponent(courseId)}/${file.split("/").map(encodeURIComponent).join("/")}`))
+      : invoke<void>("open_course_file", { courseId, file }),
   addWeek: (id: string, unit: DraftUnit) => invoke<string>("course_add_week", { id, unit }),
   addWork: (id: string, unitKey: string, item: GenItem) => invoke<void>("course_add_work", { id, unitKey, item }),
   transcript: () => invoke<Transcript>("get_transcript"),
@@ -425,7 +428,12 @@ export const api = {
   recordStudy: (itemId: string, day: string, hour: number, seconds: number) => invoke<void>("record_study", { itemId, day, hour, seconds }),
   insights: () => invoke<InsightsData>("get_insights"),
   clearStudyTime: () => invoke<number>("clear_study_time"),
+  webSettings: () => invoke<WebView>("web_settings"),
+  setWeb: (port: number | null) => invoke<WebView>("set_web", { port }),
 };
+
+/** The web interface: the port it serves on now, and the one saved (null: off). */
+export type WebView = { running: number | null; port: number | null };
 
 /** Re-run `load` now and whenever the backend says data changed. Returns a cleanup function.
  *  A burst of changes (a unit being written, marks arriving) becomes one reload, and a hidden window waits until

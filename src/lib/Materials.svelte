@@ -1,6 +1,7 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, live, type Material } from "#lib/api.ts";
+  import { inBrowser } from "#lib/ipc.ts";
 
   let { courseId, status }: { courseId: string; status: string } = $props();
 
@@ -90,7 +91,9 @@
         <li>
           <button class="link" onclick={() => act(() => api.openMaterial(m.id))} title="Open">{m.name}</button>
           <span class="small muted">{kindName[m.kind]} · {size(m.bytes)}</span>
-          {#if confirmRemove === m.id}
+          {#if inBrowser}
+            <!-- materials are added and removed in the desktop app -->
+          {:else if confirmRemove === m.id}
             <span class="row">
               <button class="danger small" onclick={() => act(async () => { await api.removeMaterial(m.id); confirmRemove = null; })} disabled={busy}>Remove</button>
               <button class="ghost small" onclick={() => (confirmRemove = null)}>Keep</button>
@@ -103,7 +106,9 @@
     </ul>
   {/if}
 
-  {#if writing}
+  {#if inBrowser}
+    <p class="small muted">Add or remove materials in the SelfSemester desktop app.</p>
+  {:else if writing}
     <form onsubmit={saveNote}>
       <div class="field">
         <label for="note-title">Title</label>
@@ -124,7 +129,7 @@
       <button class="ghost" onclick={() => (writing = true)} disabled={busy}>Write a note</button>
     </div>
   {/if}
-  <p class="small muted">PDFs, images and text files (notes, data, code), up to 30 MB each. They're copied into the course, so you can move or delete the originals.</p>
+  {#if !inBrowser}<p class="small muted">PDFs, images and text files (notes, data, code), up to 30 MB each. They're copied into the course, so you can move or delete the originals.</p>{/if}
 </details>
 
 <style>

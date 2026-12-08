@@ -8,7 +8,7 @@
 //
 // Blocks become rows of play buttons. Clip ids are b<block>c<clip>, counted the same way as the Rust side.
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "#lib/ipc.ts";
 import { inline } from "#lib/figures.ts";
 
 export type Clip = {
