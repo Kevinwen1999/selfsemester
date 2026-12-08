@@ -5,6 +5,10 @@
   import DisplaySettings from "#lib/DisplaySettings.svelte";
   import PatchNotes from "#lib/PatchNotes.svelte";
   import ToolList from "#lib/ToolList.svelte";
+  import AiServices from "#lib/AiServices.svelte";
+  import { jobsOnClaude } from "#lib/ai.ts";
+  import FitReport from "#lib/FitReport.svelte";
+  import type { AiView } from "#lib/api.ts";
 
   const sections = [
     { id: "whats-new", label: "What's new" },
@@ -16,6 +20,7 @@
     { id: "tools", label: "Tools" },
     { id: "sounds", label: "Lesson sounds" },
     { id: "claude", label: "Claude Code" },
+    { id: "ai-service", label: "AI services" },
     { id: "data", label: "Data and backups" },
   ];
 
@@ -29,6 +34,14 @@
   let backupMsg = $state<string | null>(null);
   let backupError = $state<string | null>(null);
   let soundsOnline = $state(true);
+  let ai = $state<AiView | null>(null);
+
+  /** Who does which job changed: the status at the top of the page changes with it. */
+  function aiChanged(v: AiView) {
+    const switched = ai !== null && JSON.stringify(ai.roles) !== JSON.stringify(v.roles);
+    ai = v;
+    if (switched) refresh();
+  }
 
   async function setSoundsOnline(on: boolean) {
     soundsOnline = on;
@@ -80,6 +93,7 @@
   }
 
   const ready = $derived(!!status?.claude.installed && !!status?.claude.logged_in);
+  const onClaude = $derived(ai ? jobsOnClaude(ai.roles) : 4);
   onMount(() => {
     refresh();
     loadBackups();
@@ -89,7 +103,7 @@
 
 <div class="page-enter">
 <h1>Settings</h1>
-<p class="lead">How SelfSemester looks and runs, how it reaches Claude, and where it keeps your files.</p>
+<p class="lead">How SelfSemester looks and runs, which AI builds your courses, and where it keeps your files.</p>
 
 <div class="settings-grid">
 <nav class="jump" aria-label="Settings sections">
@@ -120,8 +134,8 @@
   </p>
   <label class="radio"><input type="checkbox" checked={soundsOnline} onchange={(e) => setSoundsOnline(e.currentTarget.checked)} /> Find recordings on Wikimedia Commons</label>
   <p class="small muted">
-    With this off, only computer voices and made notes are used. To add a voice for a language, open Windows
-    Settings, then Time and language, then Speech.
+    With this off, only computer voices and made notes are used. To add a voice for a language, use your computer's
+    speech settings: on Windows, Settings, Time and language, Speech; on Linux, install <code>espeak-ng</code>.
   </p>
 </section>
 
@@ -130,10 +144,17 @@
     <h2>Claude Code</h2>
     <button class="ghost" onclick={refresh}>Check again</button>
   </div>
+  {#if onClaude === 0}
+    <p class="note">Every job is going to your other AI services right now (see below). Claude Code is ready to take over again whenever you switch back.</p>
+  {:else if onClaude < 4}
+    <p class="small muted">Claude Code does {onClaude} of the 4 jobs; your other services do the rest (see below).</p>
+  {/if}
   {#if loadError}
     <p class="bad">{loadError}</p>
   {:else if !status}
     <p class="muted">Checking…</p>
+  {:else if status.claude.provider === "endpoint"}
+    <p class="small muted">Recommended: everything works with Claude Code and your Claude subscription, at no extra charge.</p>
   {:else}
     <dl>
       <dt>Installed</dt>
@@ -154,15 +175,25 @@
       SelfSemester runs your own Claude Code and never sees your sign-in. Work counts toward your plan's usage limits; if you
       hit one, work pauses and picks up again when the limit resets.
     </p>
+    {#if ai}
+      <details>
+        <summary class="small">How well Claude Code builds a course</summary>
+        <FitReport fit={ai.claude_code_fit} compact />
+      </details>
+    {/if}
   {/if}
 </section>
+
+<AiServices onchange={aiChanged} />
 
 <section class="card">
   <div class="spread">
     <h2>Test call</h2>
     <button onclick={runTest} disabled={!ready || testing}>{testing ? "Running…" : "Run test"}</button>
   </div>
-  <p class="muted small">One small Haiku request through the job queue, to check everything works end to end.</p>
+  <p class="muted small">
+    One small request through the job queue, to whoever does quick checks, to check everything works end to end.
+  </p>
   {#if testError}<p class="bad">{testError}</p>{/if}
   {#if test}
     {#if test.job.status === "done" && test.result}
@@ -182,9 +213,9 @@
   </div>
   <p class="small muted">
     Updating SelfSemester never touches your courses: the installer only replaces the program. On top of that, before a new
-    version opens your data for the first time, the app copies your database and every course's files to
-    <code>Documents\SelfSemester\Backups</code>. If it ever starts and finds your data missing, it puts the newest backup
-    back by itself. The last 5 backups are kept.
+    version opens your data for the first time, the app copies your database and every course's files to the Backups
+    folder in <code>{status?.user_dir ?? "Documents/SelfSemester"}</code>. If it ever starts and finds your data
+    missing, it puts the newest backup back by itself. The last 5 backups are kept.
   </p>
   {#if status?.startup.problem}<p class="note bad">The backup at start-up didn't work: {status.startup.problem}</p>{/if}
   {#if status?.startup.result?.kind === "backed_up"}<p class="small good">Version {status.startup.version} backed up your data before its first start.</p>{/if}

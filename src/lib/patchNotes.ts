@@ -5,6 +5,67 @@ export type PatchNote = { version: string; date: string; title: string; notes: s
 
 export const patchNotes: PatchNote[] = [
   {
+    version: "1.0.1",
+    date: "2026-11-24",
+    title: "Fixes",
+    notes: [
+      "f-strings work in the Python playground.",
+      "Installed tools update themselves when a newer version fixes something in them.",
+      "When Claude Code isn't signed in, Settings now says so instead of asking you to update it.",
+      "Your own course materials keep working after your data moves to another folder or computer.",
+    ],
+  },
+  {
+    version: "1.0.0",
+    date: "2026-11-24",
+    title: "Any AI service, for any job",
+    notes: [
+      "Save as many AI services as you like, of any kind: OpenAI-style, Responses, Anthropic, Gemini and Ollama APIs, a request you write yourself, or a program on this computer.",
+      "Choose who does each job: planning, writing and marking, quick checks and web research. Claude Code is still the default for all four.",
+      "Change anything about the request: key header or query parameter, extra headers, query and body fields, output limit, context size and timeout.",
+      "The Responses, Anthropic and Gemini APIs can search the web themselves, and Anthropic and Gemini get your PDFs.",
+      "Your settings from 0.9.0 carry over.",
+    ],
+  },
+  {
+    version: "0.9.0",
+    date: "2026-11-24",
+    title: "Build with another AI service",
+    notes: [
+      "Settings has a new section, Another AI service: use OpenAI, Gemini, OpenRouter, Ollama, LM Studio or any service with an OpenAI-style API instead of Claude Code.",
+      "A report shows how well that setup can build a course, part by part, before you build anything.",
+      "Check tries the service for real with one small question (and a tiny picture, if the model can see images).",
+      "Claude Code stays the default, and you can switch back at any time.",
+      "The API key stays on this computer and is left out of backups.",
+    ],
+  },
+  {
+    version: "0.8.1",
+    date: "2026-11-23",
+    title: "Runs on Linux",
+    notes: [
+      "SelfSemester now runs on 64-bit Linux, with a .deb, an .rpm, an AppImage and a plain executable in each release.",
+      "Claude Code is found in the usual Linux install folders, and computer voices use espeak-ng.",
+      "On a Linux computer without a Documents folder set up, the app uses ~/Documents instead of refusing to start.",
+      "Settings no longer assumes Windows when it talks about voices, animation and backups.",
+    ],
+  },
+  {
+    version: "0.8.0",
+    date: "2026-11-19",
+    title: "Build one week at a time",
+    notes: [
+      "Courses are built one week at a time, so whatever is finished is always a usable start of the course.",
+      "Pause after the current step (nothing wasted) or right away; continue whenever you like.",
+      "Before you continue, see how many weeks, Claude calls and how much Claude time are left, with a usage warning.",
+      "End building early and start the course with the weeks that are ready; the rest are listed as not built.",
+      "Add a standards document to a course's materials and the plan lists every standard, word for word, with the units that teach it.",
+      "Each unit is written and checked against its standards; the syllabus shows a Standards covered table.",
+      "Python playground: run real Python inside lessons, sealed off from the internet and your files.",
+      "Maximum builds look facts up online while writing each unit.",
+    ],
+  },
+  {
     version: "0.7.1",
     date: "2026-11-15",
     title: "Build a course your way",

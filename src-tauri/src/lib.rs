@@ -2,12 +2,14 @@ pub mod backup;
 pub mod claude;
 pub mod course;
 pub mod db;
+pub mod demo;
 pub mod paths;
 pub mod tools;
 pub mod widget;
 pub mod worker;
 
-use claude::{ClaudeRunner, ClaudeStatus, CliRunner, StageRequest, Tier};
+use claude::endpoint::{AiChoice, Check, Endpoint};
+use claude::{Backend, ClaudeRunner, ClaudeStatus, CliRunner, StageRequest, Tier};
 use course::build::BuildSettings;
 use course::{builder, marking, materials, pipeline, review, schedule::LatePolicy, schedule::Strictness, seal::Sealer};
 use paths::AppPaths;
@@ -23,6 +25,8 @@ pub struct AppState {
     pub paths: AppPaths,
     pub db: Arc<Mutex<Connection>>,
     pub runner: Arc<dyn ClaudeRunner>,
+    /// The same thing as `runner`, for the settings that pick Claude Code or another AI service.
+    pub backend: Arc<Backend>,
     pub sealer: Sealer,
 }
 
@@ -127,6 +131,134 @@ async fn tokio_sleep(ms: u64) {
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(std::time::Duration::from_millis(ms))).await;
 }
 
+// ---------- which AI builds courses ----------
+
+/// One saved service as the Settings page sees it. The API key itself never goes back to the page.
+#[derive(Serialize)]
+struct ServiceView {
+    #[serde(flatten)]
+    service: Endpoint,
+    key_set: bool,
+    /// The report if this service did every job.
+    fit: claude::fit::Fit,
+}
+
+/// The AI settings as the Settings page sees them.
+#[derive(Serialize)]
+struct AiView {
+    services: Vec<ServiceView>,
+    roles: claude::endpoint::Roles,
+    /// For what's set up now.
+    fit: claude::fit::Fit,
+    /// For Claude Code alone, to compare with.
+    claude_code_fit: claude::fit::Fit,
+}
+
+fn ai_view(choice: &AiChoice) -> AiView {
+    let services = choice
+        .services
+        .iter()
+        .map(|s| {
+            let mut shown = s.clone();
+            shown.api_key.clear();
+            ServiceView { key_set: !s.api_key.trim().is_empty(), fit: claude::fit::for_endpoint(s), service: shown }
+        })
+        .collect();
+    AiView { services, roles: choice.roles.clone(), fit: claude::fit::assess(choice), claude_code_fit: claude::fit::for_claude_code() }
+}
+
+#[tauri::command]
+fn ai_settings(state: tauri::State<'_, AppState>) -> AiView {
+    ai_view(&state.backend.choice())
+}
+
+/// Add or update a service. An empty id adds a new one. `key` None keeps the saved key; Some("") removes it.
+#[tauri::command]
+fn save_service(app: AppHandle, state: tauri::State<'_, AppState>, service: Endpoint, key: Option<String>) -> Res<AiView> {
+    let mut choice = state.backend.choice();
+    let old = choice.service(&service.id).cloned();
+    let mut s = service;
+    if old.is_none() {
+        s.id = choice.new_id();
+    }
+    for f in [&mut s.base_url, &mut s.model, &mut s.strong_model, &mut s.quick_model, &mut s.auth_header, &mut s.auth_query, &mut s.name] {
+        *f = f.trim().to_string();
+    }
+    s.base_url = s.base_url.trim_end_matches('/').to_string();
+    s.api_key = key.map(|k| k.trim().to_string()).unwrap_or_else(|| old.as_ref().map(|o| o.api_key.clone()).unwrap_or_default());
+    if claude::endpoint::bad_key(&s.api_key) {
+        return Err("The API key has a line break in it, which can't be right.".into());
+    }
+    // A check only counts for the settings it was made with.
+    s.check = old.as_ref().and_then(|o| {
+        let mut before = o.clone();
+        let mut now = s.clone();
+        before.check = None;
+        now.check = None;
+        before.name = String::new();
+        now.name = String::new();
+        (before == now).then(|| o.check.clone()).flatten()
+    });
+    match choice.services.iter_mut().find(|x| x.id == s.id) {
+        Some(slot) => *slot = s,
+        None => choice.services.push(s),
+    }
+    state.backend.set_choice(choice.clone()).map_err(|e| format!("Couldn't save the AI settings: {e}"))?;
+    changed(&app);
+    Ok(ai_view(&choice))
+}
+
+/// Remove a service. Jobs it did go back to Claude Code.
+#[tauri::command]
+fn delete_service(app: AppHandle, state: tauri::State<'_, AppState>, id: String) -> Res<AiView> {
+    let mut choice = state.backend.choice();
+    choice.services.retain(|s| s.id != id);
+    for t in [&mut choice.roles.plan, &mut choice.roles.write, &mut choice.roles.check, &mut choice.roles.research] {
+        if t.service == id {
+            *t = claude::endpoint::Target::default();
+        }
+    }
+    state.backend.set_choice(choice.clone()).map_err(|e| format!("Couldn't save the AI settings: {e}"))?;
+    changed(&app);
+    Ok(ai_view(&choice))
+}
+
+/// Say who does each job.
+#[tauri::command]
+fn set_roles(app: AppHandle, state: tauri::State<'_, AppState>, roles: claude::endpoint::Roles) -> Res<AiView> {
+    let mut choice = state.backend.choice();
+    for (job, t) in roles.all() {
+        if !t.is_claude_code() && choice.service(&t.service).is_none() {
+            return Err(format!("The {job} job points at a service that isn't there any more."));
+        }
+    }
+    choice.roles = roles;
+    state.backend.set_choice(choice.clone()).map_err(|e| format!("Couldn't save the AI settings: {e}"))?;
+    changed(&app);
+    Ok(ai_view(&choice))
+}
+
+/// Try a saved service for real with a tiny question (and a tiny picture if it's meant to see them).
+#[tauri::command]
+async fn check_service(state: tauri::State<'_, AppState>, id: String, model: Option<String>) -> Res<(Check, AiView)> {
+    let backend = state.backend.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let c = backend.check_service(&id, model.as_deref().unwrap_or(""))?;
+        Ok((c, ai_view(&backend.choice())))
+    })
+    .await
+    .map_err(err)?
+}
+
+/// The models a service offers, for the picker. Uses the saved key when `key` is None.
+#[tauri::command]
+async fn service_models(state: tauri::State<'_, AppState>, service: Endpoint, key: Option<String>) -> Res<Vec<String>> {
+    let backend = state.backend.clone();
+    let mut draft = service;
+    draft.api_key = key.unwrap_or_else(|| backend.choice().service(&draft.id).map(|s| s.api_key.clone()).unwrap_or_default());
+    tauri::async_runtime::spawn_blocking(move || backend.service_models(&draft)).await.map_err(err)?
+}
+
 /// Queue state only (cheap: no Claude Code process is started).
 #[tauri::command]
 fn jobs_status(state: tauri::State<'_, AppState>) -> Res<course::JobSummary> {
@@ -163,7 +295,7 @@ async fn backup_now(state: tauri::State<'_, AppState>) -> Res<String> {
 // ---------- terms notice ----------
 
 /// Bump when the first-launch notice changes, so everyone sees the new version once.
-const NOTICE_KEY: &str = "notice_v3_accepted_at";
+const NOTICE_KEY: &str = "notice_v4_accepted_at";
 
 #[tauri::command]
 fn notice_accepted(state: tauri::State<'_, AppState>) -> Res<bool> {
@@ -196,14 +328,14 @@ fn create_course(app: AppHandle, state: tauri::State<'_, AppState>, subject: Str
 
 #[tauri::command]
 fn answer_intake(app: AppHandle, state: tauri::State<'_, AppState>, id: String, answers: Value) -> Res<()> {
-    pipeline::answer_intake(&state.db.lock().unwrap(), &id, &answers)?;
+    pipeline::answer_intake(&state.db.lock().unwrap(), &state.paths, &id, &answers)?;
     changed(&app);
     Ok(())
 }
 
 #[tauri::command]
 fn choose_bundle(app: AppHandle, state: tauri::State<'_, AppState>, id: String, choice: String) -> Res<()> {
-    pipeline::choose_bundle(&state.db.lock().unwrap(), &id, &choice)?;
+    pipeline::choose_bundle(&state.db.lock().unwrap(), &state.paths, &id, &choice)?;
     changed(&app);
     Ok(())
 }
@@ -248,15 +380,33 @@ fn build_estimate(state: tauri::State<'_, AppState>, id: String, build: BuildSet
     course::build::estimate(&state.db.lock().unwrap(), &id, &build)
 }
 
-/// Pause building a course. A step that's running now is stopped and goes back in the queue.
+/// Pause building a course. With `now`, a step that's running is stopped and goes back in the queue (what it had
+/// used is lost); otherwise it finishes and is kept, and nothing after it starts until the course is continued.
 #[tauri::command]
-fn pause_course(app: AppHandle, state: tauri::State<'_, AppState>, id: String) -> Res<()> {
+fn pause_course(app: AppHandle, state: tauri::State<'_, AppState>, id: String, now: Option<bool>) -> Res<()> {
     let running = pipeline::pause(&state.db.lock().unwrap(), &id)?;
-    if running {
+    if running && now.unwrap_or(true) {
         state.runner.stop_current();
     }
     changed(&app);
     Ok(())
+}
+
+/// End building early and start the course with the weeks that are ready; the rest is dropped.
+#[tauri::command]
+fn finish_course_early(app: AppHandle, state: tauri::State<'_, AppState>, id: String) -> Res<()> {
+    let (notice, running) = pipeline::finish_with_ready(&state.db.lock().unwrap(), &state.paths, &state.sealer, &id)?;
+    if running {
+        state.runner.stop_current();
+    }
+    let _ = notice;
+    changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn build_remaining(state: tauri::State<'_, AppState>, id: String) -> Res<course::build::Remaining> {
+    course::build::remaining(&state.db.lock().unwrap(), &id)
 }
 
 #[tauri::command]
@@ -297,7 +447,7 @@ fn today(state: tauri::State<'_, AppState>) -> Res<course::Today> {
 
 #[tauri::command]
 fn list_materials(state: tauri::State<'_, AppState>, course_id: String) -> Res<Vec<materials::Material>> {
-    materials::list(&state.db.lock().unwrap(), &course_id)
+    materials::list(&state.db.lock().unwrap(), &state.paths, &course_id)
 }
 
 #[tauri::command]
@@ -582,6 +732,12 @@ fn open_folder(app: AppHandle, state: tauri::State<'_, AppState>, path: String) 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let paths = AppPaths::standard().expect("standard folders");
+    // A demo build brings a finished course; on its first launch on a computer with no data, copy it in.
+    if let Some(demo) = demo::bundled()
+        && let Err(e) = demo::seed(&paths, &demo, chrono::Utc::now())
+    {
+        eprintln!("couldn't set up the demo course: {e}");
+    }
     paths.ensure().expect("create app folders");
     let version = env!("CARGO_PKG_VERSION").to_string();
     // back up (or restore) before this version opens and upgrades the database
@@ -596,7 +752,8 @@ pub fn run() {
     backup::mark_version(&conn, &version).expect("record app version");
     db::jobs::requeue_interrupted(&conn).expect("requeue jobs");
     let sealer = Sealer::load(&conn).expect("seal key");
-    let runner: Arc<dyn ClaudeRunner> = Arc::new(CliRunner::new(paths.claude_workdir()));
+    let backend = Arc::new(Backend::new(CliRunner::new(paths.claude_workdir()), paths.data_dir.join("ai.json"), paths.data_dir.join("tmp")));
+    let runner: Arc<dyn ClaudeRunner> = backend.clone();
     let db = Arc::new(Mutex::new(conn));
 
     let worker = Arc::new(worker::Worker { paths: paths.clone(), db: db.clone(), runner: runner.clone(), sealer: sealer.clone() });
@@ -606,7 +763,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState { startup, paths, db, runner, sealer })
+        .manage(AppState { startup, paths, db, runner, backend, sealer })
         .manage(widget::Store::default())
         .register_uri_scheme_protocol("widget", |ctx, request| {
             use tauri::Manager;
@@ -615,6 +772,13 @@ pub fn run() {
         })
         .setup(move |app| {
             worker.clone().spawn(Arc::new(TauriShell(app.handle().clone())));
+            // Tools fixed since they were installed are downloaded again, quietly, in the background.
+            let (tool_paths, tool_db, tool_app) = (audio_paths.clone(), audio_db.clone(), app.handle().clone());
+            std::thread::spawn(move || {
+                if !tools::update_outdated(&tool_paths, &tool_db, tools::default_source(&tool_paths).as_ref()).is_empty() {
+                    changed(&tool_app);
+                }
+            });
             let (conn, handle) = (audio_db.clone(), app.handle().clone());
             course::audio::spawn(
                 audio_paths.clone(),
@@ -635,6 +799,12 @@ pub fn run() {
             set_audio_online,
             app_status,
             run_test_stage,
+            ai_settings,
+            save_service,
+            delete_service,
+            set_roles,
+            check_service,
+            service_models,
             jobs_status,
             resume_now,
             notice_accepted,
@@ -647,6 +817,8 @@ pub fn run() {
             approve_course,
             build_levels,
             pause_course,
+            finish_course_early,
+            build_remaining,
             continue_course,
             open_next_week,
             build_estimate,

@@ -17,6 +17,8 @@ export type JobSummary = {
 export type Progress = { stage: string; total_secs: number; remaining_secs: number; as_of: string; paused: boolean; by_you?: boolean };
 
 export type ClaudeStatus = {
+  /** "endpoint" when services do every job (then `path` is the address and `version` the model), "mixed" when some do */
+  provider: "claude_code" | "endpoint" | "mixed";
   installed: boolean;
   path: string | null;
   version: string | null;
@@ -52,6 +54,55 @@ export type Tool = {
   size: number;
 };
 export type ToolsView = { tools: Tool[]; locked: string | null; setup_done: boolean; installing: string[] };
+
+export type EndpointCheck = {
+  at: string;
+  reached: boolean;
+  json_ok: boolean;
+  format: string;
+  images_ok: boolean | null;
+  seconds: number;
+  message: string;
+};
+export type ApiKind = "openai_chat" | "openai_responses" | "anthropic" | "gemini" | "ollama" | "custom" | "command";
+/** One AI service the learner set up. */
+export type Service = {
+  id: string;
+  name: string;
+  api: ApiKind;
+  preset: string;
+  base_url: string;
+  /** always empty coming back from the app; see ServiceView.key_set */
+  api_key: string;
+  model: string;
+  strong_model: string;
+  quick_model: string;
+  sees_images: boolean;
+  web_search: boolean;
+  reads_pdfs: boolean;
+  auth_header: string;
+  auth_prefix: string;
+  auth_query: string;
+  headers: string;
+  query: string;
+  extra_body: string;
+  max_output: number | null;
+  context: number | null;
+  timeout_minutes: number | null;
+  custom_path: string;
+  custom_body: string;
+  custom_text_path: string;
+  command: string;
+  check: EndpointCheck | null;
+};
+export type FitLevel = "full" | "reduced" | "none" | "unknown";
+export type FitArea = { id: string; label: string; level: FitLevel; note: string };
+export type Fit = { overall: "best" | "good" | "fair" | "limited" | "unknown"; headline: string; areas: FitArea[]; cost: string };
+export type ServiceView = Service & { key_set: boolean; fit: Fit };
+/** Who does one job: "claude_code" (or "") or a service id, and the model (empty for the usual one). */
+export type Target = { service: string; model: string };
+export type Roles = { plan: Target; write: Target; check: Target; research: Target };
+export type AiView = { services: ServiceView[]; roles: Roles; fit: Fit; claude_code_fit: Fit };
 
 export type AppStatus = { startup: StartupInfo; claude: ClaudeStatus; data_dir: string; user_dir: string; schema_version: number; jobs: JobSummary };
 
@@ -120,6 +171,10 @@ export type Plan = {
   unsupported_inputs: string[];
   /** Tools the lessons would use (tools/catalog.json ids); missing ones are offered at review. */
   tools?: string[];
+  /** Standards from the learner's reference the course must meet, with the units that teach each. */
+  standards?: { id: string; text: string; units: string[] }[];
+  /** Weeks that were planned but not built, because building was ended early with the weeks that were ready. */
+  unbuilt?: { key: string; title: string; week: number; topics: string[]; exam: string }[];
 };
 
 export type LatePolicy = { kind: "lock_zero" } | { kind: "penalty"; per_day: number; max_days: number };
@@ -139,8 +194,24 @@ export type BuildSettings = {
   rewrites: number;
   sources: number;
   content: BuildContent;
+  /** Unit writers may search the web and open sources while writing. */
+  research: boolean;
 };
 export type BuildEstimate = { calls_min: number; calls_max: number; usage_vs_standard: number; minutes: number };
+
+export type Readiness = { ready_units: number; ready_weeks: number; total_units: number; total_weeks: number };
+
+/** What carrying on with a course that's being built will still use. */
+export type Remaining = {
+  level: string;
+  units_left: number;
+  calls_min: number;
+  calls_max: number;
+  minutes: number;
+  usage_vs_standard: number;
+  minutes_per_week_so_far: number | null;
+  heavy: boolean;
+};
 
 export type CourseView = {
   id: string;
@@ -169,6 +240,8 @@ export type CourseView = {
   meta: CourseMeta;
   /** building is paused by the learner */
   paused: boolean;
+  /** While building: weeks at the start of the course that are ready, so it can be finished with just those. */
+  readiness: Readiness | null;
 };
 
 export type Material = { id: string; kind: "file" | "image" | "note"; name: string; path: string; bytes: number; added_at: string };
@@ -287,6 +360,13 @@ export const api = {
   resume: (courseId?: string) => invoke<number>("resume_now", { courseId: courseId ?? null }),
   noticeAccepted: () => invoke<boolean>("notice_accepted"),
   acceptNotice: () => invoke<void>("accept_notice"),
+  ai: () => invoke<AiView>("ai_settings"),
+  /** id "" adds a new service. key: undefined keeps the saved key, "" removes it */
+  saveService: (service: Service, key?: string) => invoke<AiView>("save_service", { service, key: key ?? null }),
+  deleteService: (id: string) => invoke<AiView>("delete_service", { id }),
+  setRoles: (roles: Roles) => invoke<AiView>("set_roles", { roles }),
+  checkService: (id: string, model?: string) => invoke<[EndpointCheck, AiView]>("check_service", { id, model: model ?? null }),
+  serviceModels: (service: Service, key?: string) => invoke<string[]>("service_models", { service, key: key ?? null }),
   test: () => invoke<{ job: { status: string; error: string | null; next_attempt_at: string | null }; result: { ok: boolean; message: string } | null }>("run_test_stage"),
   courses: () => invoke<CourseCard[]>("list_courses"),
   course: (id: string) => invoke<CourseView>("get_course", { id }),
@@ -297,7 +377,10 @@ export const api = {
     invoke<void>("approve_course", { id, enrol: { startDate, latePolicy, strictness, onTranscript, build } }),
   buildLevels: () => invoke<{ presets: BuildSettings[]; last: BuildSettings }>("build_levels"),
   buildEstimate: (id: string, build: BuildSettings) => invoke<BuildEstimate>("build_estimate", { id, build }),
-  pauseCourse: (id: string) => invoke<void>("pause_course", { id }),
+  /** `now` stops the step in progress (what it used is lost); otherwise it finishes and then building waits. */
+  pauseCourse: (id: string, now = false) => invoke<void>("pause_course", { id, now }),
+  finishEarly: (id: string) => invoke<void>("finish_course_early", { id }),
+  buildRemaining: (id: string) => invoke<Remaining>("build_remaining", { id }),
   continueCourse: (id: string) => invoke<void>("continue_course", { id }),
   openNextWeek: (id: string) => invoke<string>("open_next_week", { id }),
   retry: (id: string) => invoke<number>("retry_course", { id }),

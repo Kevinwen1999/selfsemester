@@ -20,7 +20,8 @@ at build time and keep their own licences; none of them are GPL or AGPL.
 | dirs | 6 | MIT OR Apache-2.0 | Finding AppData and Documents |
 | thiserror | 2 | MIT OR Apache-2.0 | Error types |
 
-All 279 crates in the Windows build are under permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0,
+All 279 crates in the Windows build (358 in the Linux build, which adds the GTK and WebKitGTK bindings) are under
+permissive licences (MIT, Apache-2.0, BSD, ISC, Zlib, Unicode-3.0,
 Unlicense, CC0) except five that are **MPL-2.0**: `cssparser`, `cssparser-macros`, `selectors`, `dtoa-short`
 (pulled in by Tauri) and `option-ext` (pulled in by `dirs`). MPL-2.0 is file-level copyleft: it applies to those
 crates' own files, which are used unmodified, and doesn't affect the rest of the app.
@@ -38,9 +39,10 @@ crates' own files, which are used unmodified, and doesn't affect the rest of the
 
 ## Optional tools (downloaded only if you install them)
 
-These aren't part of the app. They're published unmodified on this project's GitHub release (`tools-1`), each with
+These aren't part of the app. They're published unmodified on this project's GitHub release (`tools-2`), each with
 its licence file, and downloaded only when you install the tool (see `tools/catalog.json`). The chess.js file is
-wrapped so it loads as a plain script; nothing else is changed.
+wrapped so it loads as a plain script; nothing else is changed. The Python playground's runner
+(`tools/src/python-runner.js`) is SelfSemester's own code, under its MIT licence.
 
 | Tool | Package | Version | Licence |
 | --- | --- | --- | --- |
@@ -50,6 +52,7 @@ wrapped so it loads as a plain script; nothing else is changed.
 | World maps | d3 | 7.9.0 | ISC |
 | World maps | topojson-client | 3.1.0 | ISC |
 | World maps | world-atlas (data from Natural Earth, public domain) | 2.0.2 | ISC |
+| Python playground | brython | 3.15.0 | BSD-3-Clause |
 | Chess rules | chess.js | 0.13.4 | BSD-2-Clause |
 
 Build-only tools (the Svelte and SvelteKit compilers, the static adapter, Vite, TypeScript, svelte-check) are MIT
@@ -69,5 +72,11 @@ licensed and aren't shipped. `deepmerge` (MIT), pulled in by the Svelte build pl
 
 - **Claude Code** is Anthropic's software. SelfSemester doesn't bundle, modify or redistribute it. Each user
   installs it themselves and signs in with their own Claude account, under Anthropic's terms.
+- **curl.** Downloads, and requests to another AI service if you set one up, go through the copy of curl that
+  comes with Windows 10 and later and with Linux. It's part of the system, not shipped with SelfSemester; curl's
+  own licence is a permissive MIT-style one.
+- **Other AI services and programs.** SelfSemester only sends requests to services you set up yourself, with your
+  own account and key, under each provider's terms, and only runs command-line programs you name yourself. No
+  provider's software or SDK is included.
 - **Course material.** The repository contains no textbooks or downloaded content. Courses are generated on the
   user's own computer, for their personal study, and link to their sources with each source's licence.

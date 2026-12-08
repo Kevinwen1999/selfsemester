@@ -267,15 +267,33 @@ qualification.
 Short patch notes for each version come first. Then appearance (mode, a light and a dark theme, accent colour, text
 size, density, corners), layout (sidebar, page width, start page), motion and performance (visual effects level and
 animation), study time and goals (tracking, daily goal, week start, calendar range, clearing history), shortcuts,
-Claude Code status and a test call, and your data and backups. On a wide window the section list sits on the left.
+Claude Code status and a test call, AI services, and your data and backups. On a wide window the section
+list sits on the left.
 
-### First launch
+### AI services
 
-![First-launch terms](../assets/screenshots/01-terms.png)
+![Settings, AI services: Claude Code plans and researches, a model in LM Studio writes and checks](../assets/screenshots/26-ai-service.png)
 
-The key points of the terms, which everyone accepts once before using the app: no warranty, not professional
-advice, not a qualification, personal study only, where your data goes, academic integrity and backups. The full
-text is in [DISCLAIMER.md](../DISCLAIMER.md).
+For using AI other than Claude Code. **Who does what** has a row for each job: planning and exams; lessons,
+assignments and marking; quick checks; and web research. Each can be Claude Code or any saved service, with its own
+model. Here Claude Code plans and researches while a model running in LM Studio on the same computer writes the
+lessons and runs the checks. Below that, the report for this mix, and the list of services.
+
+### Editing a service
+
+![Editing a service, with More settings open](../assets/screenshots/28-service-editor.png)
+
+Start from a preset or from scratch, then choose the kind of API (seven kinds, from OpenAI-style to a program on
+this computer), the address, key and model. More settings has every detail of the request: where the key goes,
+extra headers, query parameters and body fields, the output limit, the timeout and the fallback models. Check saves
+and tries the service with one small question.
+
+### New course with other AI services
+
+![The New course page showing the report for the AI services in use](../assets/screenshots/27-new-course-other-ai.png)
+
+While any job is on another service, the New course page names who writes the course and repeats the short version
+of the report, so you know what to expect before planning starts.
 
 ## Fits any window
 
@@ -289,8 +307,9 @@ fixed widths of earlier versions are still available under Settings, Layout, Pag
 
 ## Themes
 
-Choose light, dark or follow Windows, then a theme for each and any accent colour. Every theme was checked for WCAG
-AA contrast; dark themes use dark grey rather than pure black, and Paper is a sepia theme for long reading.
+Choose light, dark or follow your computer's setting, then a theme for each and any accent colour. Every theme was
+checked for WCAG AA contrast; dark themes use dark grey rather than pure black, and Paper is a sepia theme for long
+reading.
 
 | | | |
 | --- | --- | --- |

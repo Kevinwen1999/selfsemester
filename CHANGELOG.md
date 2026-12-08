@@ -3,6 +3,169 @@
 What changed in each version of SelfSemester, newest first. Changes that haven't been given a version number yet
 are listed under **Unreleased**.
 
+## Unreleased
+
+Nothing yet.
+
+## 1.0.1 (2026-11-24)
+
+### Fixes
+
+- **f-strings work in the Python playground.** Any program with an f-string such as `f"Hello, {name}"` stopped with
+  "JavascriptError: missing ) after argument list". Brython 3.15 mistranslates f-strings in code that's been through
+  `compile()` first; the playground now hands your code straight to `exec`. Error messages still point at your own
+  line, and a loop that never ends is still stopped after 5 seconds. The fix ships in the tools-3 download.
+- **Installed tools now update themselves.** A tool counted as installed as long as it was there, so a fixed version
+  never reached anyone who already had it. At start-up the app now checks each installed tool's files against the
+  ones it expects and quietly downloads again any that changed. If that download fails, the old copy stays and it
+  tries again next time.
+- **"Not signed in" says so.** With Claude Code signed out, Settings said "Couldn't read `claude auth status`. Update
+  Claude Code" instead of telling you to sign in. Claude Code exits with an error in that case while still printing
+  its answer, and that answer was being thrown away.
+- **Your own materials survive a move.** Files added under "Your materials" were saved with their full path, so they
+  went missing after restoring a backup on another computer, opening a demo course, or moving between Windows and
+  Linux. Only the file name is kept now, and older entries find their files in the course's materials folder too.
+
+## 1.0.0 (2026-11-24)
+
+### Any AI service, for any job
+
+**Why:** 0.9.0 opened the door to services other than Claude Code, but only ones with an OpenAI-style API, and only
+one at a time, doing everything. People use all sorts of AI: other companies' own APIs, gateways that need odd
+headers, models on their own computer, command-line tools. They should be able to use any of them, mix them with
+Claude Code, and change anything about the request without waiting for the app to grow a setting.
+
+- **Any number of services.** Settings, AI services lists them; add, edit, check or remove each one.
+- **Every kind of API.** A service can speak OpenAI-style chat completions, the OpenAI Responses API, Anthropic's
+  Messages API, Google's Gemini API or Ollama's own API. Or it can be **any other HTTP API**, with a request body you
+  write yourself (placeholders like `{{model}}`, `{{prompt}}` and `{{messages}}`) and a path to the answer, or **a
+  program on this computer** that reads a prompt and prints an answer.
+- **Who does what.** Choose Claude Code or any service, and a model, for each job: planning and exams; lessons,
+  assignments and marking; quick checks; and web research. Keep Claude Code for planning and research and let a
+  local model write, or any other mix.
+- **Every request setting.** The key's header and prefix, or the key as a query parameter; extra headers; extra
+  query parameters; extra body fields as JSON; the output limit; Ollama's context size; and the time a step may take.
+- **Web search and PDFs where the API has them.** The Responses, Anthropic and Gemini APIs can search the web
+  themselves, so the reading list is found online. The Anthropic and Gemini APIs also get your PDFs.
+- **New starting points** for Azure OpenAI, xAI and Together AI, next to the ones from 0.9.0. OpenAI now starts on the
+  Responses API, and Anthropic and Gemini on their own APIs.
+- The report now goes job by job, names who does each one, and adds up the cost for Claude Code and each service.
+- Settings from 0.9.0 carry over: your service becomes the first one, doing the same jobs as before.
+- Keys with quotes or backslashes in them now work; only line breaks are refused.
+- The timeout error no longer says "Claude Code" when another service timed out.
+
+## 0.9.0 (2026-11-24)
+
+### Build with another AI service
+
+**Why:** not everyone has a Claude subscription or wants to use Claude Code. Some people already pay for another
+service, and some want everything to stay on their own computer with a local model. The app should work for them
+too, and be honest about what they lose.
+
+- New in Settings: **Another AI service**. Choose a preset (OpenAI, OpenRouter, Google Gemini, the Anthropic API,
+  Mistral, DeepSeek, Groq, Ollama or LM Studio) or any other service with an OpenAI-style chat API, then add its
+  address, an API key if it needs one, and a model. **Load the list** fetches the service's model names.
+- You can pick separate models for planning and exams, and for quick checks. Otherwise one model does everything.
+- **How well this can build a course**: a report that goes through planning, lessons, the reading list, research,
+  marking, photos and your own materials, and says for each whether it works, works less well, or isn't available
+  with that setup, and why. It also says what it will cost (billed per use, or free on your own computer). The New
+  course page shows the same report while another service is in use, and Settings shows Claude Code's for
+  comparison.
+- **Check** asks the model one small question, and shows it a tiny picture if you said it can see images, to make
+  sure it answers in the form the app needs before you build anything.
+- Claude Code is still the default. Nothing changes unless you press **Build with this service**, and you can switch
+  back at any time. Switching only affects steps that haven't started.
+- With another service there's no web search, so the reading list comes from the model's memory and is marked as
+  unchecked. Text files are sent with each request; pictures are sent when the model can see them; PDFs and Word
+  files are listed as not included, so the model knows to work without them.
+- The app asks for JSON in whatever way each service accepts (a schema, plain JSON, or in words), remembers what
+  worked, and asks once more when an answer is missing fields. An answer that's cut off at the output limit now
+  says so, with a hint about the context size, instead of a confusing error.
+- Rate limits and "out of credit" answers pause the work and try again later, the same way Claude usage limits do.
+- The API key is kept in its own file in the app's data folder, not in the database, so it's never copied into
+  backups. It's handed to curl on its input, never on the command line.
+- No new libraries: requests go through the system's own curl, as downloads already did.
+- The first-launch terms now mention other AI services, so you'll be asked to accept them once more.
+
+## 0.8.1 (2026-11-23)
+
+### Runs on Linux (issue #5)
+
+**Why:** courses, marking and the interface never needed Windows, but the app was only built and checked there.
+
+- SelfSemester now builds and runs on 64-bit Linux. Each release includes a `.deb` for Debian, Ubuntu and Linux
+  Mint, an `.rpm` for Fedora, RHEL, Rocky, Alma and openSUSE, an AppImage for any distribution, and a plain
+  executable. They run on Ubuntu 22.04+, Debian 12+, Fedora 36+ and other current distributions with WebKitGTK 4.1.
+- On a Linux computer that hasn't set up a Documents folder, the app now uses `~/Documents` instead of refusing to
+  start.
+- Claude Code is found in the places Linux installs usually put it, including npm, pnpm, Bun and Volta folders.
+- On Linux, computer voices use `espeak-ng` when it's installed.
+- From the AppImage, the extra tools now install instead of failing with a `libnghttp2` error: helper programs
+  such as `curl` run with the system's libraries rather than the ones the AppImage carries.
+- The checks and tests now run on Linux as well as Windows, so a Windows-only change can't slip back in.
+- Settings no longer assumes Windows in the text about voices, animation and backups.
+- Thanks to mufasa-noir, who wrote the Linux support (pull request #6).
+
+## 0.8.0 (2026-11-19)
+
+### Build one week at a time, and stop when you like
+
+**Why:** a long course at a high build level can take many hours of Claude work and several of your plan's usage
+windows. You should be able to stop at any point without losing what's done, see what carrying on will use before
+you do, and start studying the weeks that are finished without waiting for the rest.
+
+- Courses are now built one week at a time, in order: a week is written, then checked (and rewritten if the check
+  finds major problems), and only then does the next week start. Whatever is finished is always a usable start of
+  the course. The build page shows which week is being written.
+- **Pause building** now asks how: **Pause after this step** (the step Claude is on finishes and is kept, so none of
+  your plan's usage is wasted) or **Pause now** (the step is stopped and starts over later).
+- **Continue building** first shows what's left: how many weeks, the number of Claude calls, the expected Claude
+  time (and how long each week took so far), how that compares with a Standard build, and a warning about usage
+  limits. Heavy builds (high effort, web research or the largest models) get a stronger warning.
+- **End building** starts the course now with the weeks that are ready and drops the rest. The syllabus lists the
+  dropped weeks as planned but not built, the standards table marks standards taught only in those weeks, and grades
+  are shared across the work that's left. It's offered while building, when paused and while waiting for a usage
+  limit to reset.
+- Courses that were being built by an older version carry on as before, without any week being queued twice.
+
+### Courses built to a set of standards
+
+**Why:** a course meant to meet a curriculum framework or exam specification should follow that document, not
+Claude's memory of it, and you should be able to check that every standard is covered.
+
+- Add the official document to the course's materials (for example a standards PDF) before you plan. The plan
+  reads it and lists every standard that applies, with its exact id and wording, and the units that teach it.
+- Each unit is told which standards it must meet, names them where they're taught and ends with a "Standards
+  covered" list. The check after each unit treats a standard that isn't really taught and assessed as a mistake to
+  fix, so the unit is rewritten.
+- The review step and the course's syllabus show a **Standards covered** table, with a search box, and warn about
+  any standard no unit teaches.
+
+### Python playground
+
+- A new optional tool, **Python playground**, runs real Python 3 inside a lesson (Brython 3.15 with its standard
+  library): a code box you can edit, Run and Reset buttons, an input box for `input()`, and the output with short
+  error messages. Lessons can check what your program prints.
+- It runs sealed off like every interactive figure: no internet, files or storage. A program that runs for more
+  than five seconds is stopped instead of freezing the lesson.
+- Tool files now come from the `tools-2` release.
+
+### Maximum builds look things up
+
+- At the Maximum level (or Custom with the new **Look things up online** box), the writer of each unit may search
+  the web and open the reading list while it writes, to check facts against real sources. Pages it relies on are
+  listed under the lesson.
+- Very long steps get more time before they count as stuck: up to twice as long at the highest effort or with web
+  research, three times with both.
+- A lesson aims for at most about two and a half hours of reading. Heavier weeks put the rest of the study time
+  into the readings and practice the lesson sets, so one answer never grows too long to finish.
+
+### Demo builds
+
+- A demo installer can ship with a finished course. On its first launch on a computer with no SelfSemester data, it
+  copies the course in, opens every lesson and piece of work at once, and moves the deadlines so the course starts
+  that day. A computer that already has SelfSemester data is left alone. Ordinary installers have no demo course.
+
 ## 0.7.1 (2026-11-15)
 
 ### Choose what a course includes (issue #4)

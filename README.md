@@ -2,8 +2,8 @@
 
 # SelfSemester
 
-A Windows desktop app that turns any subject into a full university-style course: lessons, homework, quizzes,
-assignments and exams, released on a schedule with hard deadlines and real marks.
+A desktop app for Windows and Linux that turns any subject into a full university-style course: lessons, homework,
+quizzes, assignments and exams, released on a schedule with hard deadlines and real marks.
 
 You name a subject. Claude asks a few questions about your goals and level, plans a syllabus, and tells you how well
 it can teach and mark that subject before you commit. Once you approve, it writes the whole course up front, with
@@ -12,8 +12,12 @@ its own: it releases material day by day, enforces deadlines, auto-marks quizzes
 of handwritten working back to Claude for marking against a rubric. Final marks go on a transcript.
 
 You can also write a course yourself in the **course builder**, with no Claude at all, and run it the same way.
+And if you'd rather not use Claude Code, or only want it for some of the work, you can use **any other AI service**:
+a cloud API, a model running on your own computer, or a command-line program. You pick who does each job, and the app
+tells you up front how well that setup can build a course.
 
-> **Status: early (0.7.1).** It works end to end but has had little real-world use. Expect rough edges.
+> **Version 1.0.1.** It works end to end and is ready for everyday use, but it's still a young project with little
+> real-world mileage. If something breaks, please open an issue.
 
 <p align="center"><img src="assets/screenshots/04-today.png" width="860" alt="The Today page in a SelfSemester window"></p>
 
@@ -27,8 +31,11 @@ You can also write a course yourself in the **course builder**, with no Claude a
   own voice or synthesised notes when no recording exists
 - **Figures you can try**: sliders, small simulations and self-checking drills inside the lesson, each sealed off
   from the internet, your files and the rest of the app
-- **Tools you choose**: geometry, sheet music, 3D molecules and world maps for the subjects you study, picked after
-  installing or in Settings; a course that needs something more asks first
+- **Tools you choose**: geometry, sheet music, 3D molecules, world maps and a Python playground that runs real code
+  in the lesson, picked after installing or in Settings; a course that needs something more asks first
+- **Built to a set of standards**: add a curriculum framework or exam specification to a course's materials and the
+  plan lists every standard word for word, each unit is written and checked against its own, and the syllabus shows
+  which unit teaches each one
 - **Write your own course from documents you already have**: attach PDFs, Word files or slides to any lesson or
   piece of work, start with just one lesson, and add weeks, quizzes and exams while the course runs
 - **A classroom for every course**: home, weekly modules, syllabus, gradebook and your own materials
@@ -37,7 +44,11 @@ You can also write a course yourself in the **course builder**, with no Claude a
 - **Insights**: streaks, study time against a daily goal, an activity calendar and mark trends
 - **Your look**: light, dark or system, nine themes, any accent colour, and effects you can turn down
 - **Fits any window**: panels rearrange as you resize
-- **Private**: everything stays on your computer; the only thing that goes online is your own Claude Code
+- **Private**: everything stays on your computer; the only thing that goes online is your own Claude Code (or the
+  AI service you chose instead)
+- **Your choice of AI**: Claude Code with your subscription by default, or any other service for any of the jobs:
+  OpenAI-style, Responses, Anthropic, Gemini and Ollama APIs, a request you write yourself, or a program on your
+  computer, with a plain report on what works and what doesn't before you build anything
 
 | | | |
 | --- | --- | --- |
@@ -49,6 +60,23 @@ by the app and all the themes.
 
 ## What's new
 
+Version 1.0.1 fixes f-strings in the Python playground, says plainly when Claude Code isn't signed in, and
+keeps your own course materials working when your data moves to another folder or computer.
+Version 1.0.0 lets you use any AI service for any part of the work. Save as many services as you like, of any kind:
+OpenAI-style, OpenAI Responses, Anthropic, Gemini or Ollama APIs, a fully custom HTTP request, or a program on your
+computer. Then choose who plans, who writes and marks, who runs quick checks and who does web research. Every request
+setting is yours to change: the key's header or query parameter, extra headers, extra query parameters, extra body
+fields, the output limit, the context size and the timeout.
+Version 0.9.0 lets you build courses with another AI service instead of Claude Code: anything with an OpenAI-style
+API, including Ollama or LM Studio on your own computer. Settings shows how well the service can build a course,
+part by part, and a **Check** button tries it for real. Claude Code is still the default and still the most capable
+way to run the app.
+Version 0.8.1 runs on Linux as well as Windows: each release now has a `.deb`, an `.rpm`, an AppImage and a
+plain executable next to the Windows installer.
+Version 0.8.0 builds a course one week at a time, so you can pause whenever you like (after the current step, so
+nothing is wasted), see what carrying on will use of your Claude plan before you continue, or end building early and
+start the course with the weeks that are ready. It also builds courses to a set of standards you supply (a curriculum
+framework, an exam specification), adds a Python playground to lessons, and lets Maximum builds look facts up online.
 Version 0.7.1 lets you build a course your way: choose the models and effort, which kinds of graded work to keep
 (or lessons only), how detailed lessons are, and pause building at any point. Version 0.7.0 makes lessons something
 you can hear and try: language and music lessons play every word, tone and
@@ -64,17 +92,20 @@ Version 0.5.0 added figures in lessons, themes, an Insights page, clearer feedba
 | What | Details |
 | --- | --- |
 | Windows 10 or 11, 64-bit | Uses Microsoft Edge WebView2, which Windows 11 already has (the installer adds it on Windows 10 if needed). |
+| Linux, 64-bit | Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch or openSUSE 15.5+, with WebKitGTK 4.1 and GTK 3. |
 | [Claude Code](https://claude.com/claude-code) | Installed and signed in **with a Claude subscription** (Pro or Max). SelfSemester runs your own copy of Claude Code; there's no API key to enter. |
+| Or other AI services | Optional, instead of Claude Code or alongside it: any AI API, or a command-line program that reads a prompt and prints an answer. See [Using other AI services](#using-other-ai-services). |
 | Internet | Needed while a course is being built, while lesson sounds or tools are being downloaded, and whenever work is marked. Reading lessons and doing work happen offline. |
 
-To build from source instead of downloading the installer, you also need Node.js 22.17+, Rust 1.85+ and the Visual
-Studio C++ build tools (see [Install](#install)).
+To build from source instead of downloading the installer, you also need Node.js 22.17+ and Rust 1.85+. On Windows,
+install the Visual Studio C++ build tools; on Linux, install the WebKitGTK 4.1 and GTK 3 development packages
+(see [Install](#install)).
 
 ## Before you use it
 
 - **Cost.** SelfSemester itself is free. Signed in with a Claude subscription, Claude Code adds no extra charges. If
   Claude Code is signed in with an API key instead, every call is billed to that key; the Settings page tells you
-  which one you're using.
+  which one you're using. Another AI service bills you at its own rates, unless it runs on your own computer.
 - **Usage limits.** Building a course is heavy work: roughly one call per stage plus two per unit, with each unit
   taking a few minutes. A long course can use a large share of your plan's limits. When a limit is reached, the
   app pauses and tries again at the reset time Claude Code reports (or at least every hour). If your limit has
@@ -108,11 +139,73 @@ Studio C++ build tools (see [Install](#install)).
   text, notes, code), images and typed notes. Claude reads them when it plans the course, writes each unit and marks
   your work, so add them before you approve a course if you want every unit to use them.
 
+## Using other AI services
+
+Claude Code is the default, and it's the way everything else in this README works. You don't have to use it for
+everything, or at all. Open **Settings, AI services**, press **Add a service**, and pick where to start from. There
+are starting points for OpenAI, OpenRouter, the Anthropic API, Google Gemini, Azure OpenAI, Mistral, DeepSeek, Groq,
+xAI, Together AI, Ollama and LM Studio, plus two for anything else:
+
+- **Any other HTTP API.** Write the request body yourself, with placeholders such as `{{model}}`, `{{prompt}}` and
+  `{{messages}}`, and say where the answer is in the reply (for example `choices.0.message.content`).
+- **A program on this computer.** Any command-line tool that reads a prompt on its input and prints an answer, such
+  as `ollama run {{model}}` or `llm -m {{model}}`.
+
+Each service speaks one of these kinds of API: OpenAI-style chat completions (which most services and local servers
+use), the OpenAI Responses API, Anthropic's Messages API, Google's Gemini API, Ollama's own API, a custom HTTP request
+or a command. Under **More settings** you can change everything about the request: which header the key goes in and
+what comes before it, or send it as a query parameter instead; extra headers; extra query parameters (Azure's
+`api-version`, say); extra body fields as JSON (temperature, reasoning settings, anything the page has no box for);
+the output limit; Ollama's context size; and how long a step may take.
+
+<p align="center"><img src="assets/screenshots/28-service-editor.png" width="640" alt="Editing a service, with More settings open"></p>
+
+Then, under **Who does what**, choose Claude Code or one of your services for each job, and a model if you want a
+different one from the service's usual:
+
+<p align="center"><img src="assets/screenshots/26-ai-service.png" width="760" alt="Settings, AI services: Claude Code plans and researches, a model in LM Studio writes and checks, and the report for that mix"></p>
+
+
+| Job | What it covers |
+| --- | --- |
+| Planning and exams | The syllabus, exams and final-exam marking |
+| Lessons, assignments and marking | Writing the course and marking most work |
+| Quick checks | Checking each unit and short summaries |
+| Web research | The reading list, and research while writing on Thorough and Maximum builds |
+
+So you can, for example, keep Claude Code for planning and web research and let a model on your own computer write
+the lessons. **How well this can build a course** goes through each part of a build for the jobs as you've set them
+and says whether it works, works less well, or isn't available, and why. Press **Check** on a service and the app
+asks the model a small question (and shows it a tiny picture, if you said it can see images) to see whether it
+answers in the form the app needs. The New course page shows the same report while any job is on another service.
+
+<p align="center"><img src="assets/screenshots/27-new-course-other-ai.png" width="760" alt="The New course page with the report for the services in use"></p>
+
+What changes when a job isn't on Claude Code:
+
+- **Web search** happens only where the service does it itself: the OpenAI Responses, Anthropic and Gemini APIs have
+  a search tool you can turn on. Otherwise the reading list comes from the model's memory, its links aren't checked,
+  and Thorough and Maximum builds can't look things up while writing.
+- **Files.** Text files (notes, `.txt`, `.md`, `.csv`, code) are sent along with each request. Pictures go to models
+  that can see them, and PDFs go to the Anthropic and Gemini APIs. Word files can't be opened, so paste what you need
+  into a note.
+- **Quality depends on the model.** Large models make good courses. Small ones tend to lose track in long,
+  structured steps, so expect rougher lessons and some failed steps. The report guesses a model's size from its
+  name, which is rough; the Check button and a Quick build tell you more.
+- **Local servers need room.** Ollama and LM Studio often load a model with a small context window, and checking a
+  unit sends the whole unit. Set the context to 32,000 tokens or more, or answers get cut off.
+
+API keys are kept only on your computer, in `ai.json` in the app's data folder (not in the database, so they aren't
+copied into backups), and each is sent only to its own service. They're handed to curl on its input, never on the
+command line. Settings from 0.9.0 carry over: the one service you had becomes your first service, doing the same
+jobs as before. Courses you already have keep everything they were built with.
+
 ## Privacy
 
 Everything stays on your computer. The app has no server and no account system. Your Claude Code sends course
 prompts, your course materials, your submitted work and review questions to Anthropic to generate and mark courses,
-under your agreement with Anthropic. The only other thing the app contacts is Wikimedia Commons, to find and download
+under your agreement with Anthropic. For any job you give to another AI service, the same things go to that service
+instead, under its terms. The only other thing the app contacts is Wikimedia Commons, to find and download
 recordings for lesson sounds: it sends the word, phrase or sound it's looking for and nothing about you. You can turn
 that off in Settings, Lesson sounds. When you install a tool, the app downloads its files from this project's GitHub
 releases; nothing about you is sent. SelfSemester never reads, stores or sends your Claude sign-in.
@@ -124,6 +217,8 @@ Courses you write in the course builder never leave your computer, unless you as
 | `Documents\SelfSemester\Course builder` | Courses you export from the course builder, to edit in a text editor |
 | `Documents\SelfSemester\Completed` | Archives of finished courses: summary, lesson notes, your work, feedback, reference list |
 | `Documents\SelfSemester\Backups` | Safety copies of your data, made before each update (the last 5 are kept) |
+
+On Linux these folders are `~/.local/share/SelfSemester` and `~/Documents/SelfSemester`.
 
 ## Legal and responsible use
 
@@ -141,11 +236,12 @@ first time it opens. In short:
   requests and submitted work are sent to Anthropic.
 - **Academic integrity.** If you're at a school or university, follow its rules on AI tools.
 - **Back up your data.** Everything lives on your computer, and nobody else can recover it. SelfSemester copies it
-  to `Documents\SelfSemester\Backups` before each update, but keep your own copy somewhere else too.
+  to its Backups folder (`Documents\SelfSemester\Backups` on Windows, `~/Documents/SelfSemester/Backups` on Linux)
+  before each update, but keep your own copy somewhere else too.
 
 ## Install
 
-### Download the installer (easiest)
+### Download the installer (Windows, easiest)
 
 1. Go to the [latest release](https://github.com/munitkala/selfsemester/releases/latest) and download
    `SelfSemester_<version>_x64-setup.exe` under **Assets**.
@@ -167,9 +263,32 @@ the newest backup by itself when it starts. **Settings → Your data and backups
 **Uninstalling:** use **Settings → Apps → Installed apps** in Windows. Your data in `%LOCALAPPDATA%\SelfSemester`
 and `Documents\SelfSemester` stays until you delete it yourself.
 
+### Download a Linux build
+
+On the same [release page](https://github.com/munitkala/selfsemester/releases/latest), download
+`SelfSemester-<version>-linux-x86_64.zip`. It holds the `.deb`, `.rpm` and AppImage packages, a plain executable
+and checksums.
+
+1. **Debian, Ubuntu or Linux Mint:** `sudo apt install ./SelfSemester_<version>_amd64.deb`, then run
+   `selfsemester` from your applications menu or a terminal.
+2. **Fedora, RHEL, Rocky, Alma or openSUSE:** `sudo dnf install ./SelfSemester-<version>-1.x86_64.rpm`, then run
+   `selfsemester`. On openSUSE use `sudo zypper install` instead.
+3. **Any distribution (AppImage):** make it executable with `chmod +x SelfSemester_<version>_amd64.AppImage`, then
+   run it. AppImages need FUSE 2; if your distribution only has FUSE 3, install `libfuse2` (`libfuse2t64` on
+   Ubuntu 24.04 and later) or run it with `--appimage-extract-and-run`.
+4. **Plain executable:** make it executable with `chmod +x SelfSemester`, then run `./SelfSemester`. It uses the
+   WebKitGTK 4.1 and GTK 3 already on your computer.
+
+The `.deb` and `.rpm` add a desktop-menu entry; the AppImage and plain executable don't. To check a download, unzip
+the `.sha256.zip` next to it and run `sha256sum -c SHA256SUMS.txt`. Updating means installing the newer package or
+replacing the AppImage; your data stays in `~/.local/share/SelfSemester` and `~/Documents/SelfSemester`.
+
+If the window stays blank on a computer with NVIDIA graphics, start the app with
+`WEBKIT_DISABLE_DMABUF_RENDERER=1` (or, with an older WebKitGTK, `WEBKIT_DISABLE_COMPOSITING_MODE=1`).
+
 ### Or build it yourself
 
-You need Node.js 22.17+, Rust 1.85+ and the Visual Studio C++ build tools.
+You need Node.js 22.17+ and Rust 1.85+. On Windows, also install the Visual Studio C++ build tools.
 
 ```powershell
 git clone https://github.com/munitkala/selfsemester.git
@@ -180,6 +299,19 @@ npm run tauri build -- --bundles nsis
 
 The installer is written to `src-tauri\target\release\bundle\nsis\`. Run it the same way as above.
 
+On Linux, install the development packages first (the full list is in `.github/workflows/rust.yml`):
+
+```bash
+sudo apt install build-essential libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev \
+  libjavascriptcoregtk-4.1-dev librsvg2-dev libssl-dev libayatana-appindicator3-dev
+git clone https://github.com/munitkala/selfsemester.git
+cd selfsemester
+npm install
+npm run tauri build -- --bundles deb,rpm,appimage
+```
+
+The packages are written to `src-tauri/target/release/bundle/`.
+
 ### Then connect Claude Code
 
 Courses you write yourself in the course builder work without this. For courses Claude writes and marks, install
@@ -188,7 +320,10 @@ Then in SelfSemester open **Settings** and press **Run test**.
 
 ## Development
 
-```powershell
+The same commands work in a terminal on Linux, after installing the development packages listed under
+[Or build it yourself](#or-build-it-yourself).
+
+```
 npm install
 npm run tauri dev          # run the app with hot reload
 npm run check              # type-check the interface
@@ -196,11 +331,32 @@ cd src-tauri
 cargo test                 # unit tests, including a simulated course from intake to transcript
 ```
 
+**A demo installer with a finished course in it:** build the course in a separate copy of the app (set
+`SELFSEMESTER_HOME` to an empty folder), then copy it out and bundle it:
+
+```powershell
+cd src-tauri
+$env:SS_DEMO_HOME = "<that folder>"; $env:SS_DEMO_COURSE = "<course id>"; $env:SS_DEMO_OUT = "demo"
+cargo test --lib -- --ignored make_demo
+cd ..
+npm run tauri build -- --bundles nsis --config src-tauri/tauri.demo.conf.json
+```
+
+The copy leaves out build logs, settings and anything submitted or marked. On a computer with no SelfSemester data,
+the demo opens the whole course at once, starting the day it's installed.
+
 Three tests call the real Claude Code and use plan usage, so they're skipped unless asked for:
 `cargo test -- --ignored live_haiku` (one tiny call),
 `cargo test --lib -- --ignored live_compile --nocapture` (every build stage on a one-week course, about five minutes)
 and `SS_SAMPLE=physics cargo test --lib -- --ignored live_sample_unit --nocapture` (one example lesson, written and
 checked the way a real course is; these made the examples in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md)).
+
+To try another AI service instead, set `SELFSEMESTER_TEST_ENDPOINT` (for example `http://localhost:1234/v1`),
+`SELFSEMESTER_TEST_MODEL` and, if it needs one, `SELFSEMESTER_TEST_KEY`. Then
+`cargo test -- --ignored live_endpoint --nocapture` runs the same check as the Settings button, and `live_compile`
+runs every build stage through that service. Add `SELFSEMESTER_TEST_IMAGES=1` to check pictures too, and
+`SELFSEMESTER_TEST_API` (`openai_responses`, `anthropic`, `gemini` or `ollama`) for a kind of API other than
+OpenAI-style chat.
 
 Two environment variables help when testing without touching real courses:
 
